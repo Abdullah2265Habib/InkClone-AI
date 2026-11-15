@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     ocr_model: str = "microsoft/trocr-base-handwritten"
     ocr_max_lines_per_page: int = Field(default=40, ge=0, le=500)
     ocr_max_lines_per_job: int = Field(default=260, ge=0, le=5000)
-    ocr_batch_size: int = Field(default=4, ge=1, le=32)
+    ocr_batch_size: int = Field(default=8, ge=1, le=64)
     ocr_min_confidence: float = Field(default=0.35, ge=0.0, le=1.0)
     ocr_local_files_only: bool = False
 
@@ -86,7 +86,8 @@ class Settings(BaseSettings):
     min_pseudo_label_confidence: float = Field(default=0.80, ge=0.0, le=1.0)
     # Lines read once by the TrOCR teacher (≈4 s each on CPU, cached in the
     # page records). Its word labels are cross-checked before training.
-    teacher_lines_budget: int = Field(default=360, ge=0, le=20000)
+    # ~3 s/line on a laptop CPU (240 lines ≈ 12 min, once); x4 on a GPU.
+    teacher_lines_budget: int = Field(default=240, ge=0, le=20000)
 
     # --- Document generation ------------------------------------------------
     max_document_chars: int = Field(default=12_000, ge=100, le=100_000)

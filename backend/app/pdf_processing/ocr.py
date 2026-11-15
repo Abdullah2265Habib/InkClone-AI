@@ -64,6 +64,8 @@ class TrOcrEngine(OcrEngine):
         self._processor = None
         self._load_error: str | None = None
         self._load_attempted = False
+        self.on_gpu = False
+        self._device = None
         self.available = False
         # Keep downloaded weights inside local storage (git-ignored).
         import os
@@ -105,9 +107,22 @@ class TrOcrEngine(OcrEngine):
                     local_files_only=self.settings.ocr_local_files_only,
                 )
                 self._model.eval()
+                # GPU when available: NVIDIA/AMD (CUDA/ROCm, fp16) or Apple MPS.
+                from app.ml.device import select_device
+
+                device = select_device(
+                    self.settings.training_device, self.settings.training_threads
+                )
+                self._device = torch.device("cpu")
+                if device.kind in {"cuda", "mps"}:
+                    self._device = device.torch_device
+                    self._model = self._model.to(self._device)
+                    if device.kind == "cuda":
+                        self._model = self._model.half()
+                self.on_gpu = self._device.type != "cpu"
                 self._torch = torch
                 self.available = True
-                logger.info("Handwriting OCR model ready")
+                logger.info("Handwriting OCR model ready on %s", self._device)
                 return True
             except Exception as exc:  # pragma: no cover - network/model dependent
                 self._load_error = (
@@ -128,6 +143,8 @@ class TrOcrEngine(OcrEngine):
 
         results: list[OcrLineResult] = []
         batch_size = max(1, self.settings.ocr_batch_size)
+        if self.on_gpu:
+            batch_size = max(batch_size, 16)
         for start in range(0, len(images), batch_size):
             chunk = images[start : start + batch_size]
             pil_images = []
@@ -139,6 +156,9 @@ class TrOcrEngine(OcrEngine):
                 pil_images.append(pil)
             try:
                 pixel_values = self._processor(images=pil_images, return_tensors="pt").pixel_values
+                pixel_values = pixel_values.to(
+                    self._device, dtype=next(self._model.parameters()).dtype
+                )
                 with torch.inference_mode():
                     output = self._model.generate(
                         pixel_values,
@@ -156,8 +176,7 @@ class TrOcrEngine(OcrEngine):
             except Exception as exc:  # pragma: no cover - runtime dependent
                 logger.warning("OCR batch failed: %s", exc)
                 results.extend(
-                    OcrLineResult("", 0.0, "Recognition failed for this line.")
-                    for _ in chunk
+                    OcrLineResult("", 0.0, "Recognition failed for this line.") for _ in chunk
                 )
         return results
 

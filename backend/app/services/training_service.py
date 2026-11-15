@@ -221,6 +221,10 @@ def run_teacher(ctx: AppContext, pages: list[dict[str, Any]], progress) -> int:
     if not engine._imports_ok:
         logger.info("TrOCR teacher unavailable; training with self-labels only")
         return 0
+    from app.ml.device import select_device
+
+    if select_device(ctx.settings.training_device).kind in {"cuda", "mps"}:
+        budget *= 4  # ~20x faster on a GPU: read many more lines in less time
     return label_pages(
         ctx.store.root,
         usable_pages(pages),
