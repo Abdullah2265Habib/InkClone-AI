@@ -27,7 +27,7 @@ from app.schemas.api import (
     SettingsOut,
     SettingsUpdate,
 )
-from app.services import document_service, profile_service
+from app.services import document_service, profile_service, training_service
 from app.services.serializers import (
     active_job_for,
     document_out,
@@ -135,7 +135,10 @@ async def upload_documents(
     ctx: AppContext = Depends(_ctx),
 ):
     documents = await profile_service.upload_documents(ctx, profile_id, files)
+    job = profile_service.upload_and_train(ctx, profile_id, documents)
     return {
+        "job": job_out(job) if job else None,
+        "dataset_folder": ctx.store.get_profile(profile_id).get("dataset_folder"),
         "documents": [
             {
                 "id": document["id"],
@@ -146,7 +149,7 @@ async def upload_documents(
                 "created_at": document.get("created_at"),
             }
             for document in documents
-        ]
+        ],
     }
 
 
@@ -169,9 +172,7 @@ async def upload_samples(
     "/profiles/{profile_id}/documents/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-def delete_reference_document(
-    profile_id: str, document_id: str, ctx: AppContext = Depends(_ctx)
-):
+def delete_reference_document(profile_id: str, document_id: str, ctx: AppContext = Depends(_ctx)):
     profile_service.delete_reference_document(ctx, profile_id, document_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -192,6 +193,94 @@ def process_profile(
 def build_profile(profile_id: str, ctx: AppContext = Depends(_ctx)):
     job, profile = profile_service.start_build(ctx, profile_id)
     return {"job": job_out(job), "profile": profile_summary(profile)}
+
+
+# ---------------------------------------------------------------------------
+# Personal model: training, dataset folder and model check
+# ---------------------------------------------------------------------------
+@router.post("/profiles/{profile_id}/train", status_code=status.HTTP_202_ACCEPTED)
+def train_profile(
+    profile_id: str,
+    payload: dict[str, Any] | None = Body(default=None),
+    ctx: AppContext = Depends(_ctx),
+):
+    preset = (payload or {}).get("preset")
+    job, profile = training_service.start_training(ctx, profile_id, preset=preset)
+    return {"job": job_out(job), "profile": profile_summary(profile)}
+
+
+@router.post("/profiles/{profile_id}/dataset/sync")
+def sync_dataset(
+    profile_id: str,
+    payload: dict[str, Any] | None = Body(default=None),
+    ctx: AppContext = Depends(_ctx),
+):
+    created = training_service.sync_dataset_folder(ctx, profile_id)
+    job = None
+    if created and (payload or {}).get("train", True) and ctx.settings.auto_train_on_upload:
+        job, _profile = training_service.start_training(ctx, profile_id)
+    profile = ctx.store.get_profile(profile_id)
+    return {
+        "added": [doc["original_filename"] for doc in created],
+        "dataset_folder": profile.get("dataset_folder"),
+        "dataset_path": str(ctx.storage.dataset_folder(profile["dataset_folder"])),
+        "job": job_out(job) if job else None,
+    }
+
+
+_IMAGE_CACHE = {"Cache-Control": "private, max-age=600"}
+
+
+@router.get("/profiles/{profile_id}/model")
+def model_overview(profile_id: str, ctx: AppContext = Depends(_ctx)):
+    return training_service.model_overview(ctx, profile_id)
+
+
+@router.get("/profiles/{profile_id}/model/words")
+def model_words(
+    profile_id: str,
+    view: str = Query(default="all", pattern="^(all|confident|uncertain|verified|wrong|test)$"),
+    q: str = Query(default="", max_length=64),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=60, ge=1, le=200),
+    ctx: AppContext = Depends(_ctx),
+):
+    return training_service.list_predictions(
+        ctx, profile_id, view=view, query=q, offset=offset, limit=limit
+    )
+
+
+@router.get("/profiles/{profile_id}/model/letters")
+def model_letters(profile_id: str, ctx: AppContext = Depends(_ctx)):
+    return training_service.letters_overview(ctx, profile_id)
+
+
+@router.get("/profiles/{profile_id}/pages/{page_id}/words/{wid}/image")
+def word_image(profile_id: str, page_id: str, wid: int, ctx: AppContext = Depends(_ctx)):
+    data = training_service.word_image(ctx, profile_id, page_id, wid)
+    return Response(content=data, media_type="image/png", headers=_IMAGE_CACHE)
+
+
+@router.get("/profiles/{profile_id}/pages/{page_id}/words/{wid}/chars/{index}/image")
+def word_char_image(
+    profile_id: str, page_id: str, wid: int, index: int, ctx: AppContext = Depends(_ctx)
+):
+    data = training_service.word_image(ctx, profile_id, page_id, wid, char_index=index)
+    return Response(content=data, media_type="image/png", headers=_IMAGE_CACHE)
+
+
+@router.put("/profiles/{profile_id}/pages/{page_id}/words/{wid}/label")
+def set_word_label(
+    profile_id: str,
+    page_id: str,
+    wid: int,
+    payload: dict[str, Any] = Body(...),
+    ctx: AppContext = Depends(_ctx),
+):
+    text = payload.get("text")
+    if not isinstance(text, str):
+        raise ValidationError('Send the correct word as {"text": "..."}.')
+    return training_service.set_word_label(ctx, profile_id, page_id, wid, text)
 
 
 @router.get("/profiles/{profile_id}/pages/{page_id}")
@@ -251,9 +340,7 @@ def page_image(profile_id: str, page_id: str, ctx: AppContext = Depends(_ctx)):
 
 
 @router.get("/profiles/{profile_id}/pages/{page_id}/lines/{line_index}/crop")
-def line_crop(
-    profile_id: str, page_id: str, line_index: int, ctx: AppContext = Depends(_ctx)
-):
+def line_crop(profile_id: str, page_id: str, line_index: int, ctx: AppContext = Depends(_ctx)):
     page = ctx.store.get_page(profile_id, page_id)
     lines = page.get("lines") or []
     if line_index < 0 or line_index >= len(lines):
@@ -282,9 +369,7 @@ def line_crop(
 
 
 @router.get("/profiles/{profile_id}/samples/{sample_id}/svg")
-def sample_preview(
-    profile_id: str, sample_id: str, ctx: AppContext = Depends(_ctx)
-):
+def sample_preview(profile_id: str, sample_id: str, ctx: AppContext = Depends(_ctx)):
     profile = ctx.store.get_profile(profile_id)
     sample = profile_service.find_sample(ctx, profile_id, sample_id)
     style = profile.get("style") or {}
@@ -394,9 +479,7 @@ def download_pdf(document_id: str, ctx: AppContext = Depends(_ctx)):
 
 
 @router.get("/documents/{document_id}/preview/{page}")
-def document_preview(
-    document_id: str, page: int, ctx: AppContext = Depends(_ctx)
-):
+def document_preview(document_id: str, page: int, ctx: AppContext = Depends(_ctx)):
     path = document_service.artifact_path(ctx, document_id, "preview", page)
     return FileResponse(
         path,
@@ -406,9 +489,7 @@ def document_preview(
 
 
 @router.get("/documents/{document_id}/svg/pages/{page}")
-def document_page_svg(
-    document_id: str, page: int, ctx: AppContext = Depends(_ctx)
-):
+def document_page_svg(document_id: str, page: int, ctx: AppContext = Depends(_ctx)):
     """Inline SVG for the preview pane (no attachment disposition)."""
     path = document_service.artifact_path(ctx, document_id, "svg", page)
     return FileResponse(path, media_type="image/svg+xml")
@@ -459,6 +540,6 @@ def purge_local_data(
     ctx: AppContext = Depends(_ctx),
 ):
     if confirm != "DELETE":
-        raise ValidationError('Type DELETE in the confirm field to erase all local InkClone data.')
+        raise ValidationError("Type DELETE in the confirm field to erase all local InkClone data.")
     ctx.store.purge_all()
     return {"deleted": True, "message": "All profiles, documents, jobs and settings were removed."}
