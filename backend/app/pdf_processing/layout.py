@@ -167,6 +167,8 @@ def group_lines(components: list[Component], text_height: float, page_width: int
     big: list[Component] = []
     small: list[Component] = []
     for comp in components:
+        if is_graphic(comp, th):
+            continue  # page borders, vertical rules, brackets, diagrams
         (big if comp.area >= noise_area and comp.h >= 0.28 * th else small).append(comp)
     if len(small) > 6000:  # extremely noisy page: ignore specks entirely
         small = []
@@ -186,7 +188,10 @@ def group_lines(components: list[Component], text_height: float, page_width: int
             dist = abs(line.centre_y - comp.cy)
             if dist < best_dist:
                 best, best_dist = line, dist
-        if best is not None and best_dist <= tolerance + 0.25 * max(0.0, comp.h - th):
+        # Tall letters (f, g, loops) get a little extra room, but bounded so
+        # one component can never pull several lines together.
+        extra = 0.25 * min(th, max(0.0, comp.h - th))
+        if best is not None and best_dist <= tolerance + extra:
             best.components.append(comp)
             weight = min(1.0, comp.area / (0.8 * th * th))
             alpha = 0.35 * weight
@@ -205,6 +210,13 @@ def group_lines(components: list[Component], text_height: float, page_width: int
     lines = [line for line in lines if line.ink >= 0.6 * th * th]
     lines.sort(key=lambda line: (line.bbox()[1] + line.bbox()[3] / 2))
     return _order_reading(lines)
+
+
+def is_graphic(comp: Component, th: float) -> bool:
+    """Non-text ink: much taller than any letter, or a big wide frame."""
+    if comp.h > 3.2 * th:
+        return True
+    return comp.h > 2.2 * th and comp.w > 8 * th and comp.area < 0.12 * comp.w * comp.h
 
 
 def _line_centre_at(line: TextLine, x: float) -> float:
@@ -360,7 +372,17 @@ def word_metrics(crop: np.ndarray) -> tuple[float, float]:
     return float(bottom), float(max(2, bottom - top))
 
 
-def analyze_layout(mask: np.ndarray) -> tuple[list[dict], np.ndarray, float]:
+LAYOUT_VERSION = 3
+
+
+def _inside(comp: Component, box: list[int] | tuple[int, ...]) -> bool:
+    x, y, w, h = (int(v) for v in box)
+    return x <= comp.cx <= x + w and y <= comp.cy <= y + h
+
+
+def analyze_layout(
+    mask: np.ndarray, forced_lines: list[list[int]] | None = None
+) -> tuple[list[dict], np.ndarray, float]:
     """Detect lines and words on a cleaned ink mask.
 
     Returns ``(lines, word_map, text_height)`` where ``word_map`` is a uint16
@@ -373,7 +395,20 @@ def analyze_layout(mask: np.ndarray) -> tuple[list[dict], np.ndarray, float]:
     if not comps:
         return [], word_map, 20.0
     th = estimate_text_height(comps)
-    lines = group_lines(comps, th, mask.shape[1])
+    # User-drawn line boxes: every component centred inside a box belongs to
+    # that line, whatever the automatic clustering would say.
+    forced: list[TextLine] = []
+    for box in forced_lines or []:
+        members = [c for c in comps if _inside(c, box)]
+        if members:
+            forced.append(TextLine(members, centre_y=float(np.mean([c.cy for c in members]))))
+    taken = {c.label for line in forced for c in line.components}
+    auto = group_lines([c for c in comps if c.label not in taken], th, mask.shape[1])
+    lines = sorted(
+        forced + auto,
+        key=lambda line: (round((line.bbox()[1] + line.bbox()[3] / 2) / 4), line.bbox()[0]),
+    )
+    forced_ids = {id(line) for line in forced}
     out: list[dict] = []
     wid = 0
     for line in lines:
@@ -420,6 +455,7 @@ def analyze_layout(mask: np.ndarray) -> tuple[list[dict], np.ndarray, float]:
                 "text": "",
                 "confidence": 0.0,
                 "source": "none",
+                "user_box": id(line) in forced_ids,
                 "words": word_records,
             }
         )
