@@ -44,11 +44,13 @@ def usable_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def is_word_candidate(word: dict[str, Any], line_xh: float) -> bool:
+def is_word_candidate(word: dict[str, Any], line_xh: float, text_height: float = 0.0) -> bool:
     x, y, w, h = word["bbox"]
     xh = max(4.0, float(word.get("x_height") or line_xh))
     if w < 0.45 * xh and h < 0.9 * xh:
         return False  # dots, commas, specks
+    if text_height and h < 0.55 * text_height and w < 1.5 * text_height:
+        return False  # small fragments that would be blown up to full size
     # Drawings, brackets spanning lines and scribbles are not words.
     return not (w > 32 * xh or h > 5.0 * xh)
 
@@ -72,15 +74,31 @@ def iter_page_words(
     word_map = load_word_map(root, page)
     if word_map is None:
         return
+    text_height = float(page.get("text_height") or 0.0)
     for li, line in enumerate(page.get("lines") or []):
         line_xh = float(line.get("x_height") or 20)
         for wi, word in enumerate(line.get("words") or []):
-            if "wid" not in word or not is_word_candidate(word, line_xh):
+            if "wid" not in word or not is_word_candidate(word, line_xh, text_height):
                 continue
             crop = word_ink(word_map, word)
-            if not crop.any():
+            if not crop.any() or not looks_like_writing(crop):
                 continue
             yield word, li, wi, crop
+
+
+def looks_like_writing(crop: np.ndarray) -> bool:
+    """Reject solid blobs (scribbled-out words, logos) and hairline noise."""
+    ys, xs = np.nonzero(crop)
+    if len(xs) < 12:
+        return False
+    box = (ys.max() - ys.min() + 1) * (xs.max() - xs.min() + 1)
+    density = len(xs) / float(box)
+    if density > 0.48:
+        return False
+    # Thick filled shapes have a large distance-to-background at their core.
+    dist = cv2.distanceTransform((crop > 0).astype(np.uint8), cv2.DIST_L2, 3)
+    stroke = float(np.median(dist[dist > 0])) * 2
+    return float(dist.max()) <= max(4.0, 3.2 * stroke)
 
 
 def collect_words(
