@@ -10,6 +10,7 @@ import type {
   GeneratedDocument,
   Health,
   Job,
+  LayoutEdit,
   LettersOverview,
   ModelOverview,
   PredictionPage,
@@ -200,6 +201,12 @@ export const api = {
     request<PageDetail>(
       `/api/profiles/${encodeURIComponent(profileId)}/pages/${encodeURIComponent(pageId)}`,
       { method: "PATCH", body: payload },
+    ),
+
+  editLayout: (profileId: string, pageId: string, edit: LayoutEdit) =>
+    request<PageDetail>(
+      `/api/profiles/${encodeURIComponent(profileId)}/pages/${encodeURIComponent(pageId)}/layout`,
+      { method: "PATCH", body: edit },
     ),
 
   getJob: (jobId: string) => request<Job>(`/api/jobs/${encodeURIComponent(jobId)}`),

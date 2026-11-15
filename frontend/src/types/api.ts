@@ -230,6 +230,10 @@ export interface WordBox {
   text: string;
   confidence: number;
   source: string;
+  wid?: number;
+  excluded?: boolean;
+  model_text?: string;
+  model_confidence?: number;
 }
 
 export interface LineBox {
@@ -241,7 +245,17 @@ export interface LineBox {
   confidence: number;
   source: string;
   words: WordBox[];
+  excluded?: boolean;
+  user_box?: boolean;
 }
+
+export type LayoutEdit =
+  | { op: "set_line_box"; index: number; bbox: [number, number, number, number] }
+  | { op: "add_line"; bbox: [number, number, number, number] }
+  | { op: "reset_line"; index: number }
+  | { op: "reset_all" }
+  | { op: "exclude_line"; index: number; value: boolean }
+  | { op: "exclude_word"; line: number; word: number; value: boolean };
 
 export interface PageQuality {
   ink_ratio?: number;
