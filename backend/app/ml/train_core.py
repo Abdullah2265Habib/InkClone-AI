@@ -218,7 +218,7 @@ def train_epochs(
     *,
     epochs: float,
     lr: float,
-    batch_size: int = 32,
+    batch_size: int = 64,
     seed: int = 0,
     augment_real: bool = True,
     device: ComputeDevice | None = None,
