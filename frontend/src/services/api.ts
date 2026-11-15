@@ -10,6 +10,10 @@ import type {
   GeneratedDocument,
   Health,
   Job,
+  LettersOverview,
+  ModelOverview,
+  PredictionPage,
+  PredictionView,
   PageDetail,
   ProfileDetail,
   ProfileSummary,
@@ -114,7 +118,11 @@ export const api = {
     for (const file of files) {
       form.append("files", file, file.name);
     }
-    return request<{ documents: Array<{ id: string; original_filename: string }> }>(
+    return request<{
+      documents: Array<{ id: string; original_filename: string }>;
+      job: Job | null;
+      dataset_folder: string | null;
+    }>(
       `/api/profiles/${encodeURIComponent(profileId)}/documents`,
       { method: "POST", body: form },
     );
@@ -139,6 +147,44 @@ export const api = {
     request<{ job: Job; profile: ProfileSummary }>(
       `/api/profiles/${encodeURIComponent(profileId)}/build`,
       { method: "POST" },
+    ),
+
+  trainProfile: (profileId: string, preset?: "fast" | "balanced" | "best") =>
+    request<{ job: Job; profile: ProfileSummary }>(
+      `/api/profiles/${encodeURIComponent(profileId)}/train`,
+      { method: "POST", body: { preset: preset ?? null } },
+    ),
+
+  syncDataset: (profileId: string) =>
+    request<{ added: string[]; dataset_folder: string; dataset_path: string; job: Job | null }>(
+      `/api/profiles/${encodeURIComponent(profileId)}/dataset/sync`,
+      { method: "POST", body: { train: true } },
+    ),
+
+  getModel: (profileId: string) =>
+    request<ModelOverview>(`/api/profiles/${encodeURIComponent(profileId)}/model`),
+
+  getPredictions: (
+    profileId: string,
+    params: { view?: PredictionView; q?: string; offset?: number; limit?: number } = {},
+  ) => {
+    const search = new URLSearchParams();
+    if (params.view) search.set("view", params.view);
+    if (params.q) search.set("q", params.q);
+    if (params.offset) search.set("offset", String(params.offset));
+    if (params.limit) search.set("limit", String(params.limit));
+    return request<PredictionPage>(
+      `/api/profiles/${encodeURIComponent(profileId)}/model/words?${search.toString()}`,
+    );
+  },
+
+  getLetters: (profileId: string) =>
+    request<LettersOverview>(`/api/profiles/${encodeURIComponent(profileId)}/model/letters`),
+
+  setWordLabel: (profileId: string, pageId: string, wid: number, text: string) =>
+    request<{ label: string }>(
+      `/api/profiles/${encodeURIComponent(profileId)}/pages/${encodeURIComponent(pageId)}/words/${wid}/label`,
+      { method: "PUT", body: { text } },
     ),
 
   getPage: (profileId: string, pageId: string) =>

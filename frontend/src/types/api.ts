@@ -13,7 +13,7 @@ export type ProfileStatus =
   | "review"
   | "ready"
   | "failed";
-export type ModelStatus = "untrained" | "baseline" | "insufficient" | "unavailable";
+export type ModelStatus = "untrained" | "baseline" | "trained" | "insufficient" | "unavailable";
 export type DocumentStatus = "queued" | "generating" | "ready" | "failed";
 export type PaperStyle = "plain" | "ruled" | "grid" | "dotted";
 
@@ -110,8 +110,105 @@ export interface ProfileSummary {
   warnings: Warning[];
   error: string | null;
   ocr_engine: string | null;
+  dataset_folder?: string | null;
+  model?: ModelInfo | null;
+  needs_retrain?: boolean;
   created_at: string | null;
   updated_at: string | null;
+}
+
+export interface EvalMetrics {
+  count: number;
+  word_accuracy?: number;
+  word_accuracy_case_insensitive?: number;
+  character_accuracy?: number;
+}
+
+export interface ModelMetrics {
+  preset?: string;
+  trained_seconds?: number;
+  parameters?: number;
+  words_total?: number;
+  verified_words?: number;
+  verified_test_words?: number;
+  confident_words?: number;
+  confident_ratio?: number;
+  test?: EvalMetrics;
+  train_verified?: EvalMetrics;
+  synthetic_accuracy?: number;
+  palace_script?: boolean;
+  pseudo_labels_per_round?: number[];
+  letters_seen?: Record<string, number>;
+  fonts_used?: string[];
+}
+
+export interface ModelInfo {
+  version: string;
+  trained_at: string | null;
+  preset?: string;
+  replaced?: string[];
+  previous?: string | null;
+  metrics?: ModelMetrics;
+}
+
+export interface ModelOverview {
+  version: string;
+  trained_at: string | null;
+  metrics: ModelMetrics;
+  counts: {
+    words: number;
+    confident: number;
+    uncertain: number;
+    verified: number;
+    verified_correct: number;
+    verified_wrong: number;
+  };
+  needs_retrain: boolean;
+}
+
+export interface PredictedChar {
+  char: string;
+  confidence: number | null;
+  image_url: string;
+}
+
+export interface WordPrediction {
+  key: string;
+  page_id: string;
+  wid: number;
+  page_index: number | null;
+  line_index: number | null;
+  prediction: string;
+  raw: string;
+  confidence: number;
+  confident: boolean;
+  in_lexicon: boolean;
+  label: string;
+  correct: boolean | null;
+  split: string | null;
+  image_url: string;
+  chars: PredictedChar[];
+}
+
+export type PredictionView = "all" | "confident" | "uncertain" | "verified" | "wrong" | "test";
+
+export interface PredictionPage {
+  total: number;
+  offset: number;
+  limit: number;
+  items: WordPrediction[];
+}
+
+export interface LetterSample {
+  id: string;
+  quality: number | null;
+  verified: boolean;
+  svg_url: string;
+}
+
+export interface LettersOverview {
+  letters: Array<{ char: string; count: number; samples: LetterSample[] }>;
+  model_version: string | null;
 }
 
 export interface CoverageInfo {
