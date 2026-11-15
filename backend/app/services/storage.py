@@ -7,18 +7,85 @@ authenticated-by-design service methods (single-user local mode today).
 
 from __future__ import annotations
 
+import re
 import shutil
+import unicodedata
 import uuid
 from pathlib import Path
+from typing import Any
 
 from app.core.config import get_settings
 from app.core.errors import StorageError
 
 
+def slugify(value: str, fallback: str = "handwriting") -> str:
+    text = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
+    return text[:60] or fallback
+
+
+def safe_pdf_name(original: str) -> str:
+    stem = Path(original).stem or "notes"
+    text = unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^A-Za-z0-9 ._()-]+", "_", text).strip(" ._") or "notes"
+    return f"{text[:120]}.pdf"
+
+
 class Storage:
-    def __init__(self, root: Path | None = None) -> None:
-        self.root = (root or get_settings().storage_dir).resolve()
+    def __init__(self, root: Path | None = None, dataset_root: Path | None = None) -> None:
+        settings = get_settings()
+        self.root = (root or settings.storage_dir).resolve()
+        if dataset_root is None:
+            # Tests point storage at a temp dir; keep their dataset beside it.
+            dataset_root = (
+                settings.dataset_dir if root is None or root == settings.storage_dir
+                else self.root.parent / f"{self.root.name}-dataset"
+            )
+        self.dataset_root = Path(dataset_root).resolve()
         self.ensure_layout()
+
+    # --- dataset (uploaded PDFs) -----------------------------------------
+    def dataset_folder(self, folder_name: str) -> Path:
+        """``dataset/<folder>`` for one profile; created on demand."""
+        if not folder_name or "/" in folder_name or "\\" in folder_name or ".." in folder_name:
+            raise StorageError("Invalid dataset folder name.")
+        path = self.dataset_root / folder_name
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def unique_dataset_path(self, folder_name: str, original: str) -> Path:
+        folder = self.dataset_folder(folder_name)
+        name = safe_pdf_name(original)
+        candidate = folder / name
+        counter = 2
+        while candidate.exists():
+            candidate = folder / f"{Path(name).stem} ({counter}).pdf"
+            counter += 1
+        return candidate
+
+    def dataset_relative(self, path: Path) -> str:
+        try:
+            return path.resolve().relative_to(self.dataset_root).as_posix()
+        except ValueError as exc:
+            raise StorageError("Refusing to store a PDF outside the dataset folder.") from exc
+
+    def dataset_absolute(self, relpath: str) -> Path:
+        candidate = (self.dataset_root / relpath).resolve()
+        if self.dataset_root not in candidate.parents:
+            raise StorageError("Refusing to access a file outside the dataset folder.")
+        return candidate
+
+    def document_source_path(self, document: dict[str, Any]) -> Path:
+        """Location of a reference PDF (dataset folder, or legacy storage)."""
+        if document.get("dataset_relpath"):
+            return self.dataset_absolute(document["dataset_relpath"])
+        return self.absolute(document["stored_relpath"])
+
+    # --- personal models --------------------------------------------------
+    def models_dir(self, profile_id: str) -> Path:
+        path = self.root / "models" / "personal" / self._safe_id(profile_id)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
     # --- layout -----------------------------------------------------------
     def ensure_layout(self) -> None:
@@ -108,6 +175,9 @@ class Storage:
         path = self.root / "profiles" / self._safe_id(profile_id)
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
+        models = self.root / "models" / "personal" / self._safe_id(profile_id)
+        if models.exists():
+            shutil.rmtree(models, ignore_errors=True)
 
     def delete_document(self, document_id: str) -> None:
         path = self.root / "documents" / self._safe_id(document_id)

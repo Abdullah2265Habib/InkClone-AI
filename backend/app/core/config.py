@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_STORAGE_DIR = PROJECT_ROOT / "storage"
+DEFAULT_DATASET_DIR = PROJECT_ROOT / "dataset"
 
 
 class Settings(BaseSettings):
@@ -36,6 +37,9 @@ class Settings(BaseSettings):
 
     # --- Storage ------------------------------------------------------------
     storage_dir: Path = DEFAULT_STORAGE_DIR
+    # Uploaded handwriting PDFs are kept here, one sub-folder per profile.
+    # Local-only: the folder is git-ignored.
+    dataset_dir: Path = DEFAULT_DATASET_DIR
 
     # --- Upload limits ------------------------------------------------------
     max_upload_mb: int = Field(default=40, ge=1, le=500)
@@ -52,9 +56,10 @@ class Settings(BaseSettings):
     line_detection_sensitivity: float = Field(default=0.5, ge=0.0, le=1.0)
 
     # --- OCR ----------------------------------------------------------------
-    # "auto" uses TrOCR when the optional ML extra is installed, otherwise
-    # falls back to "none" (manual transcription).
-    ocr_engine: Literal["auto", "trocr", "none"] = "auto"
+    # Optional TrOCR teacher. It is ~4 s/line on a laptop CPU and invents
+    # fluent but wrong English on personal handwriting, so the personal
+    # recognizer (see "Personal model") is used instead by default.
+    ocr_engine: Literal["auto", "trocr", "none"] = "none"
     ocr_model: str = "microsoft/trocr-base-handwritten"
     ocr_max_lines_per_page: int = Field(default=40, ge=0, le=500)
     ocr_max_lines_per_job: int = Field(default=260, ge=0, le=5000)
@@ -68,6 +73,14 @@ class Settings(BaseSettings):
     max_word_samples: int = Field(default=2500, ge=0, le=20000)
     max_samples_per_word: int = Field(default=12, ge=1, le=100)
     min_word_confidence: float = Field(default=0.45, ge=0.0, le=1.0)
+
+    # --- Personal model -----------------------------------------------------
+    # Retrain automatically (from scratch) whenever documents are added.
+    auto_train_on_upload: bool = True
+    # fast ≈ 10 min, balanced ≈ 25 min, best ≈ 45 min on a 4-core laptop CPU.
+    training_preset: Literal["fast", "balanced", "best"] = "balanced"
+    training_threads: int = Field(default=0, ge=0, le=64)  # 0 = auto
+    min_pseudo_label_confidence: float = Field(default=0.80, ge=0.0, le=1.0)
 
     # --- Document generation ------------------------------------------------
     max_document_chars: int = Field(default=12_000, ge=100, le=100_000)
@@ -95,7 +108,7 @@ class Settings(BaseSettings):
     )
     serve_frontend: bool = True
 
-    @field_validator("storage_dir", mode="before")
+    @field_validator("storage_dir", "dataset_dir", mode="before")
     @classmethod
     def _expand_storage_dir(cls, value: str | Path) -> Path:
         path = Path(value).expanduser()

@@ -245,7 +245,8 @@ class LocalStore:
         profile_id: str,
         *,
         original_filename: str,
-        stored_relpath: str,
+        stored_relpath: str = "",
+        dataset_relpath: str = "",
         page_count: int,
         size_bytes: int,
     ) -> dict[str, Any]:
@@ -257,6 +258,7 @@ class LocalStore:
             "profile_id": profile["id"],
             "original_filename": original_filename[:255],
             "stored_relpath": stored_relpath,
+            "dataset_relpath": dataset_relpath,
             "page_count": page_count,
             "size_bytes": size_bytes,
             "status": "uploaded",
