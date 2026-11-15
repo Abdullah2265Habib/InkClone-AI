@@ -157,6 +157,9 @@ def accept_pseudo(pred: Prediction, min_conf: float) -> bool:
             and pred.confidence >= 0.5 * min_conf
         )
     # Numbers, codes and acronyms: require a confident, unambiguous read.
+    # A lone letter is too ambiguous to self-label (is it "a", "Q" or "9"?).
+    if len(pred.text) == 1 and not pred.text.isdigit():
+        return False
     return pred.confidence >= max(min_conf, 0.9) and pred.text == pred.raw
 
 

@@ -58,6 +58,7 @@ class Lexicon:
                 seen.add(w)
                 vocab.append(w)
         self.words = vocab
+        self.extra_count = len({w.lower() for w in (extra or [])})
         self.rank = {w: i for i, w in enumerate(vocab)}
         self.lengths = np.array([len(w) for w in vocab], dtype=np.int32)
         index: dict[str, list[int]] = defaultdict(list)
@@ -75,7 +76,22 @@ class Lexicon:
         return [padded[i : i + 2] for i in range(len(padded) - 1)]
 
     def __contains__(self, word: str) -> bool:
-        return word.lower() in self.rank
+        return self.known(word)
+
+    def known(self, word: str) -> bool:
+        """Dictionary word, with stricter frequency limits for short words.
+
+        Frequency lists contain lots of junk 2-4 letter tokens ("ky", "ln");
+        a short word only counts when it is genuinely common.
+        """
+        rank = self.rank.get(word.lower())
+        if rank is None:
+            return False
+        if rank < self.extra_count:
+            return True
+        length = len(word)
+        limit = 400 if length <= 2 else 3000 if length == 3 else 9000 if length == 4 else None
+        return limit is None or rank < limit + self.extra_count
 
     def candidates(self, query: str, k: int = 24) -> list[str]:
         q = query.lower()
@@ -129,9 +145,11 @@ def match_word(
     """Pick the most plausible transcription for one word image."""
     greedy = normalize_label(greedy)
     lead, core, trail = split_punct(greedy)
-    options: list[tuple[str, bool]] = [(greedy, core.lower() in lexicon)]
+    options: list[tuple[str, bool]] = [(greedy, lexicon.known(core))]
     if core and not any(ch.isdigit() for ch in core):
         for word in lexicon.candidates(core):
+            if not lexicon.known(word):
+                continue
             text = f"{lead}{apply_case(word, core)}{trail}"
             if text != greedy:
                 options.append((text, True))
