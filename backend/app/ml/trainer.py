@@ -87,6 +87,117 @@ def _case_fold(text: str) -> str:
     return "".join(ch.lower() if ch in CASE_AMBIGUOUS else ch for ch in text)
 
 
+def _read_one(
+    key: str,
+    arr: np.ndarray,
+    geometry: dict[str, float],
+    lexicon: Lexicon,
+    align: bool,
+    temperature: float,
+) -> Prediction:
+    """Greedy read + lexicon check (+ letter alignment) of one word."""
+    lp = torch.from_numpy(arr)
+    greedy = greedy_decode(arr)
+    soft = torch.log_softmax(lp / temperature, dim=-1)
+    match = match_word(soft, greedy.text, lexicon) if greedy.text else None
+    text = match.text if match else ""
+    raw_nll = ctc_nll(lp, [text])[0] if text else float("inf")
+    nll = (raw_nll / max(1, len(text))) if text and np.isfinite(raw_nll) else 99.0
+    confidence = float(np.exp(-nll)) if text else 0.0
+    ranges: list[tuple[float, float, float]] = []
+    if align and text:
+        spans = forced_align(arr, text)
+        if spans:
+            for (f0, f1), span in zip(char_boundaries(spans, arr.shape[0]), spans, strict=False):
+                ranges.append(
+                    (
+                        round(frames_to_crop_x(f0, geometry), 1),
+                        round(frames_to_crop_x(f1, geometry), 1),
+                        round(span.confidence, 3),
+                    )
+                )
+    return Prediction(
+        key=key,
+        text=text,
+        raw=greedy.text,
+        confidence=round(confidence, 4),
+        in_lexicon=bool(match.in_lexicon) if match else False,
+        nll_per_char=round(nll, 4),
+        margin=round(match.margin, 3) if match else 0.0,
+        char_ranges=ranges,
+    )
+
+
+# --- process pool: lexicon matching is pure Python, so use every core -------
+_WORKER_LEXICON: Lexicon | None = None
+
+
+def _init_reader(extra: list[str]) -> None:
+    global _WORKER_LEXICON
+    torch.set_num_threads(1)
+    _WORKER_LEXICON = Lexicon(load_lexicon(), extra=extra)
+
+
+def _read_chunk(
+    items: list[tuple[str, np.ndarray, dict[str, float]]], align: bool, temperature: float
+) -> list[Prediction]:
+    assert _WORKER_LEXICON is not None
+    return [_read_one(k, a, g, _WORKER_LEXICON, align, temperature) for k, a, g in items]
+
+
+class WordReader:
+    """Reads many words in parallel worker processes (falls back to serial)."""
+
+    def __init__(self, lexicon: Lexicon, extra: list[str], workers: int = 0) -> None:
+        import os
+        from concurrent.futures import ProcessPoolExecutor
+
+        self.lexicon = lexicon
+        self.pool = None
+        workers = workers or max(1, (os.cpu_count() or 2) - 1)
+        if workers > 1:
+            try:
+                self.pool = ProcessPoolExecutor(
+                    max_workers=workers, initializer=_init_reader, initargs=(extra,)
+                )
+            except Exception:  # noqa: BLE001 - platform without process support
+                self.pool = None
+
+    def close(self) -> None:
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+            self.pool = None
+
+    def __enter__(self) -> WordReader:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def read(
+        self,
+        items: list[tuple[str, np.ndarray, dict[str, float]]],
+        *,
+        align: bool,
+        temperature: float,
+    ) -> list[Prediction]:
+        if self.pool is not None:
+            try:
+                size = max(32, len(items) // 64)
+                chunks = [items[i : i + size] for i in range(0, len(items), size)]
+                futures = [
+                    self.pool.submit(_read_chunk, chunk, align, temperature) for chunk in chunks
+                ]
+                out: list[Prediction] = []
+                for future in futures:
+                    out.extend(future.result())
+                return out
+            except Exception:  # noqa: BLE001 - broken pool: finish serially
+                logger.warning("parallel word reading failed; continuing on one core")
+                self.close()
+        return [_read_one(k, a, g, self.lexicon, align, temperature) for k, a, g in items]
+
+
 def decode_words(
     model: CRNN,
     words: list[RealWord],
@@ -94,50 +205,21 @@ def decode_words(
     *,
     align: bool = False,
     temperature: float = 3.0,
+    reader: WordReader | None = None,
     progress: Callable[[float], None] | None = None,
 ) -> list[Prediction]:
     """Read words. Lexicon matching uses temperature-softened probabilities
     (the model is over-confident on real ink); confidence uses the raw ones."""
     out: list[Prediction] = []
-    chunk = 256
+    chunk = 2048
     for start in range(0, len(words), chunk):
         batch = words[start : start + chunk]
         lps = predict_log_probs(model, [w.image for w in batch])
-        for word, lp in zip(batch, lps, strict=False):
-            arr = lp.numpy()
-            greedy = greedy_decode(arr)
-            soft = torch.log_softmax(lp / temperature, dim=-1)
-            match = match_word(soft, greedy.text, lexicon) if greedy.text else None
-            text = match.text if match else ""
-            raw_nll = ctc_nll(lp, [text])[0] if text else float("inf")
-            nll = (raw_nll / max(1, len(text))) if text and np.isfinite(raw_nll) else 99.0
-            confidence = float(np.exp(-nll)) if text else 0.0
-            ranges: list[tuple[float, float, float]] = []
-            if align and text:
-                spans = forced_align(arr, text)
-                if spans:
-                    for (f0, f1), span in zip(
-                        char_boundaries(spans, arr.shape[0]), spans, strict=False
-                    ):
-                        ranges.append(
-                            (
-                                round(frames_to_crop_x(f0, word.geometry), 1),
-                                round(frames_to_crop_x(f1, word.geometry), 1),
-                                round(span.confidence, 3),
-                            )
-                        )
-            out.append(
-                Prediction(
-                    key=word.key,
-                    text=text,
-                    raw=greedy.text,
-                    confidence=round(confidence, 4),
-                    in_lexicon=bool(match.in_lexicon) if match else False,
-                    nll_per_char=round(nll, 4),
-                    margin=round(match.margin, 3) if match else 0.0,
-                    char_ranges=ranges,
-                )
-            )
+        items = [(w.key, lp.numpy(), w.geometry) for w, lp in zip(batch, lps, strict=False)]
+        if reader is not None:
+            out.extend(reader.read(items, align=align, temperature=temperature))
+        else:
+            out.extend(_read_one(k, a, g, lexicon, align, temperature) for k, a, g in items)
         if progress:
             progress(min(1.0, (start + len(batch)) / max(1, len(words))))
     return out
@@ -270,65 +352,72 @@ def train_personal_model(
     check_stop()
     synth_acc_pre = _synthetic_eval(model, synth_val)
 
-    # --- self-training on the writer's own pages ----------------------------
-    rounds = int(cfg["rounds"])
-    pool = [w for w in words if w.key not in test_keys]
-    pseudo_counts: list[int] = []
-    teacher_counts: list[int] = []
-    base = 0.50
-    per_round = 0.38 / max(1, rounds)
-    for r in range(rounds):
-        check_stop()
-        label = f"Reading your pages (round {r + 1}/{rounds})"
-        preds = decode_words(
-            model,
-            pool,
-            lexicon,
-            progress=lambda f, label=label, r=r: report(
-                base + per_round * r + 0.25 * per_round * f, label
-            ),
-        )
-        pseudo: list[Sample] = []
-        teacher_used = 0
-        for word, pred in zip(pool, preds, strict=False):
-            if word.label_source == "manual":
-                continue
-            if word.label_source == "ocr" and teacher_agrees(word.label, pred, lexicon):
-                # Two independent readers roughly agree: trust the teacher's
-                # full transcription (it fixes the personal model's errors).
-                teacher_used += 1
-                pseudo.append(Sample(word.image, word.label, weight=1.0, source="pseudo"))
-            elif accept_pseudo(pred, min_pseudo_confidence):
-                weight = 0.5 + 0.5 * pred.confidence
-                pseudo.append(Sample(word.image, pred.text, weight=weight, source="pseudo"))
-        pseudo_counts.append(len(pseudo))
-        teacher_counts.append(teacher_used)
-        check_stop()
-        synth_slice = rng.sample(synthetic, min(len(synthetic), max(4000, len(pseudo))))
-        mix = pseudo + verified_samples * 3 + synth_slice
-        train_epochs(
-            model,
-            mix,
-            epochs=float(cfg["real_epochs"]),
-            lr=8e-4,
-            seed=seed + r + 1,
-            progress=lambda f, s, r=r: report(
-                base + per_round * r + per_round * (0.25 + 0.75 * f),
-                f"Adapting to your handwriting (round {r + 1}/{rounds}): {s}",
-            ),
-            should_stop=should_stop,
-        )
+    reader = WordReader(lexicon, [v.lower() for v in vocab])
+    try:
+        # --- self-training on the writer's own pages ----------------------------
+        rounds = int(cfg["rounds"])
+        pool = [w for w in words if w.key not in test_keys]
+        pseudo_counts: list[int] = []
+        teacher_counts: list[int] = []
+        base = 0.50
+        per_round = 0.38 / max(1, rounds)
+        for r in range(rounds):
+            check_stop()
+            label = f"Reading your pages (round {r + 1}/{rounds})"
+            preds = decode_words(
+                model,
+                pool,
+                lexicon,
+                reader=reader,
+                progress=lambda f, label=label, r=r: report(
+                    base + per_round * r + 0.25 * per_round * f, label
+                ),
+            )
+            pseudo: list[Sample] = []
+            teacher_used = 0
+            for word, pred in zip(pool, preds, strict=False):
+                if word.label_source == "manual":
+                    continue
+                if word.label_source == "ocr" and teacher_agrees(word.label, pred, lexicon):
+                    # Two independent readers roughly agree: trust the teacher's
+                    # full transcription (it fixes the personal model's errors).
+                    teacher_used += 1
+                    pseudo.append(Sample(word.image, word.label, weight=1.0, source="pseudo"))
+                elif accept_pseudo(pred, min_pseudo_confidence):
+                    weight = 0.5 + 0.5 * pred.confidence
+                    pseudo.append(Sample(word.image, pred.text, weight=weight, source="pseudo"))
+            pseudo_counts.append(len(pseudo))
+            teacher_counts.append(teacher_used)
+            check_stop()
+            synth_slice = rng.sample(synthetic, min(len(synthetic), max(4000, len(pseudo))))
+            mix = pseudo + verified_samples * 3 + synth_slice
+            train_epochs(
+                model,
+                mix,
+                epochs=float(cfg["real_epochs"]),
+                lr=8e-4,
+                seed=seed + r + 1,
+                progress=lambda f, s, r=r: report(
+                    base + per_round * r + per_round * (0.25 + 0.75 * f),
+                    f"Adapting to your handwriting (round {r + 1}/{rounds}): {s}",
+                ),
+                should_stop=should_stop,
+            )
 
-    # --- final read of every word (with letter alignment) -------------------
-    check_stop()
-    report(0.89, "Checking every word with the new model")
-    final = decode_words(
-        model,
-        words,
-        lexicon,
-        align=True,
-        progress=lambda f: report(0.89 + 0.07 * f, "Checking every word with the new model"),
-    )
+        # --- final read of every word (with letter alignment) -------------------
+        check_stop()
+        report(0.89, "Checking every word with the new model")
+        final = decode_words(
+            model,
+            words,
+            lexicon,
+            reader=reader,
+            align=True,
+            progress=lambda f: report(0.89 + 0.07 * f, "Checking every word with the new model"),
+        )
+    finally:
+        reader.close()
+
     by_key = {p.key: p for p in final}
     test_preds = [by_key[w.key] for w in test_words]
     test_metrics = evaluate(test_preds, [w.label for w in test_words])
