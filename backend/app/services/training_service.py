@@ -269,6 +269,7 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
             preset=preset,
             min_pseudo_confidence=ctx.settings.min_pseudo_label_confidence,
             threads=ctx.settings.training_threads,
+            device=ctx.settings.training_device,
             progress=lambda f, s: progress(0.15 + 0.78 * f, s),
         )
     except Exception:

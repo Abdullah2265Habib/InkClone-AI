@@ -37,6 +37,7 @@ from app.core.logging import get_logger
 from app.ml.charset import CASE_AMBIGUOUS, CHARS, NUM_CLASSES
 from app.ml.ctc import char_boundaries, edit_distance, forced_align, greedy_decode
 from app.ml.dataset import RealWord
+from app.ml.device import select_device
 from app.ml.images import frames_to_crop_x
 from app.ml.lexicon import Lexicon, ctc_nll, match_word, split_punct
 from app.ml.model import CRNN, count_parameters
@@ -45,6 +46,7 @@ from app.ml.train_core import (
     Sample,
     generate_synthetic,
     predict_log_probs,
+    prepare_model,
     train_epochs,
 )
 
@@ -210,6 +212,7 @@ def train_personal_model(
     preset: str = "balanced",
     min_pseudo_confidence: float = 0.8,
     threads: int = 0,
+    device: str = "auto",
     seed: int = 1234,
     progress: Progress | None = None,
     should_stop: Callable[[], bool] | None = None,
@@ -219,8 +222,8 @@ def train_personal_model(
     cfg = PRESETS.get(preset, PRESETS["balanced"])
     started = time.perf_counter()
     report = progress or (lambda _p, _s: None)
-    if threads > 0:
-        torch.set_num_threads(threads)
+    compute = select_device(device, threads)
+    report(0.01, f"Training on {compute.name}")
     torch.manual_seed(seed)
     rng = random.Random(seed)
 
@@ -249,7 +252,7 @@ def train_personal_model(
     synth_val = generate_synthetic(400, seed=seed + 77, workers=1)
     check_stop()
 
-    model = CRNN()
+    model = prepare_model(CRNN(), compute)
     verified_samples = [
         Sample(w.image, w.label, weight=3.0, source="verified") for w in train_verified
     ]
@@ -344,7 +347,8 @@ def train_personal_model(
     torch.save(
         {
             "format": MODEL_FORMAT,
-            "state_dict": model.state_dict(),
+            "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+            "arch": model.arch,
             "charset": CHARS,
             "num_classes": NUM_CLASSES,
         },
@@ -400,6 +404,7 @@ def train_personal_model(
         "letters_seen": dict(sorted(char_hist.items())),
         "fonts_used": [Path(f.path).name for f in fonts],
         "palace_script": has_palace_script(),
+        "device": compute.describe(),
     }
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     report(0.99, "Model saved")
@@ -445,7 +450,10 @@ def current_version_dir(models_dir: Path) -> Path | None:
 
 def load_model(version_dir: Path) -> CRNN:
     payload = torch.load(version_dir / "model.pt", map_location="cpu", weights_only=False)
-    model = CRNN(num_classes=int(payload.get("num_classes", NUM_CLASSES)))
+    model = CRNN(
+        num_classes=int(payload.get("num_classes", NUM_CLASSES)),
+        arch=str(payload.get("arch", "v1")),
+    )
     model.load_state_dict(payload["state_dict"])
     model.eval()
     return model

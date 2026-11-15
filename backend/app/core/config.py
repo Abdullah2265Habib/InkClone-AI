@@ -79,7 +79,10 @@ class Settings(BaseSettings):
     auto_train_on_upload: bool = True
     # fast ≈ 10 min, balanced ≈ 25 min, best ≈ 45 min on a 4-core laptop CPU.
     training_preset: Literal["fast", "balanced", "best"] = "balanced"
-    training_threads: int = Field(default=0, ge=0, le=64)  # 0 = auto
+    training_threads: int = Field(default=0, ge=0, le=64)  # 0 = all logical cores
+    # auto: NVIDIA (CUDA) / AMD (ROCm) GPU, then DirectML GPU on Windows,
+    # then Apple MPS, else CPU.
+    training_device: Literal["auto", "cpu", "cuda", "directml", "mps"] = "auto"
     min_pseudo_label_confidence: float = Field(default=0.80, ge=0.0, le=1.0)
     # Lines read once by the TrOCR teacher (≈4 s each on CPU, cached in the
     # page records). Its word labels are cross-checked before training.
