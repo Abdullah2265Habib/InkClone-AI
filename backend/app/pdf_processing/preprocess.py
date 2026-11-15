@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from app.pdf_processing.layout import hysteresis_filter
+
 
 @dataclass
 class PreprocessResult:
@@ -130,6 +132,9 @@ def preprocess_page(
     ink = cv2.bitwise_or(binary, global_mask)
     ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     ink = _remove_border_artifacts(ink)
+    # Drop show-through from the back of the sheet and faint paper texture:
+    # real strokes always contain some clearly dark pixels.
+    ink = hysteresis_filter(ink, denoised)
 
     ink_ratio = float(np.count_nonzero(ink)) / float(ink.size)
     blank = ink_ratio < 0.0002
