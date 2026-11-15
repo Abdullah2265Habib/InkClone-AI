@@ -2076,3 +2076,248 @@ input[type="checkbox"] {
     padding: 20px;
   }
 }
+
+/* ==========================================================================
+   Model check
+   ========================================================================== */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin: 18px 0;
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  background: var(--paper-deep);
+  border-radius: 999px;
+}
+
+.segmented__item {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-weight: 600;
+  padding: 7px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.segmented__item--active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.check-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.check-toolbar__search {
+  min-width: 200px;
+  margin: 0;
+}
+
+.check-help {
+  margin: 10px 0 16px;
+}
+
+.chip--button,
+.chip--active {
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.chip--button {
+  background: var(--surface-2);
+}
+
+.chip--active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+}
+
+.word-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.word-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.word-card--right,
+.word-card--confident {
+  border-left-color: var(--ok);
+}
+
+.word-card--wrong {
+  border-left-color: var(--bad);
+}
+
+.word-card--uncertain {
+  border-left-color: var(--warn);
+}
+
+.word-card__scan {
+  display: grid;
+  place-items: center;
+  min-height: 74px;
+  padding: 10px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+.word-card__scan img {
+  max-width: 100%;
+  max-height: 90px;
+  object-fit: contain;
+}
+
+.word-card__body {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.word-card__reading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.word-card__prediction {
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.word-card__letters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.letter-chip {
+  display: grid;
+  justify-items: center;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.letter-chip img {
+  height: 34px;
+  max-width: 44px;
+  object-fit: contain;
+}
+
+.letter-chip figcaption {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.word-card__truth {
+  margin: 0;
+  color: var(--bad);
+}
+
+.word-card__actions,
+.word-card__form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.word-card__form input {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.letter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.letter-card {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.letter-card--missing {
+  background: var(--surface-2);
+  border-style: dashed;
+}
+
+.letter-card header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.letter-card__char {
+  font-family: var(--display);
+  font-size: 22px;
+  color: var(--ink);
+}
+
+.letter-card__samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.letter-card__samples img {
+  height: 36px;
+  max-width: 40px;
+  object-fit: contain;
+}

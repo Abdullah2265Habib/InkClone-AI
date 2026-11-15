@@ -6,6 +6,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { DocumentPage } from "./pages/DocumentPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { GeneratePage } from "./pages/GeneratePage";
+import { ModelCheckPage } from "./pages/ModelCheckPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ReviewPage } from "./pages/ReviewPage";
@@ -28,6 +29,7 @@ export function App() {
           <Route index element={<DashboardPage />} />
           <Route path="profiles/:profileId" element={<ProfilePage />} />
           <Route path="profiles/:profileId/review/:pageId" element={<ReviewPage />} />
+          <Route path="profiles/:profileId/model" element={<ModelCheckPage />} />
           <Route path="generate" element={<GeneratePage />} />
           <Route path="documents" element={<DocumentsPage />} />
           <Route path="documents/:documentId" element={<DocumentPage />} />

@@ -11,6 +11,7 @@ const TONES: Record<string, Tone> = {
   succeeded: "ok",
   processed: "ok",
   baseline: "ok",
+  trained: "ok",
   review: "warn",
   queued: "busy",
   running: "busy",
