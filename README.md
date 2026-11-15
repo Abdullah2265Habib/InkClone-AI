@@ -51,8 +51,26 @@ Import existing PDFs from `./dataset` and train without the web UI:
 venv/Scripts/python scripts/import_dataset.py --name "My handwriting" --train --preset balanced
 ```
 
-Training presets (4-core laptop CPU): `fast` ≈ 10 min, `balanced` ≈ 25–35 min,
-`best` ≈ 45–60 min. Set `INKCLONE_TRAINING_PRESET` in `.env`.
+Training presets (4-core laptop CPU): `fast` ≈ 5 min, `balanced` ≈ 15 min,
+`best` ≈ 30 min, plus a one-time TrOCR pass of ≈ 12 min for new pages. Set
+`INKCLONE_TRAINING_PRESET` in `.env`.
+
+## Speed: all CPU cores or a GPU
+
+Training uses every logical CPU core by default. If PyTorch can see a GPU it is
+used automatically (`INKCLONE_TRAINING_DEVICE=auto`), for both the personal model and
+the TrOCR teacher. The sidebar shows which device is in use. PyTorch must be the
+GPU build for your card:
+
+| GPU | Install into the venv |
+| --- | --- |
+| NVIDIA (Windows/Linux) | `venv/Scripts/pip install torch --index-url https://download.pytorch.org/whl/cu121` |
+| AMD on Linux (ROCm) | `pip install torch --index-url https://download.pytorch.org/whl/rocm6.1` |
+| AMD / Intel on Windows | `pip install torch-directml` (DirectML; it pins its own torch version) |
+| Apple Silicon | the default macOS `torch` wheel already supports MPS |
+
+Force a device with `INKCLONE_TRAINING_DEVICE=cpu|cuda|directml|mps`, or limit CPU
+threads with `INKCLONE_TRAINING_THREADS`.
 
 ## Privacy
 
