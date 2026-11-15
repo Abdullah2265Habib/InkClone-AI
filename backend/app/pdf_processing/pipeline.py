@@ -25,10 +25,10 @@ import numpy as np
 from app.core.config import Settings
 from app.core.errors import ProcessingError, ValidationError
 from app.core.logging import get_logger
+from app.pdf_processing.layout import analyze_layout
 from app.pdf_processing.ocr import OcrEngine, get_ocr_engine
 from app.pdf_processing.preprocess import preprocess_page
 from app.pdf_processing.render import render_page
-from app.pdf_processing.segment import LineBox, detect_lines, detect_words
 from app.services.storage import Storage
 from app.store.local_store import LocalStore, _new_id, utcnow_iso
 
@@ -71,27 +71,11 @@ def _rotate_rgb(rgb: np.ndarray, angle: float) -> np.ndarray:
     )
 
 
-def _stabilize_lines(mask: np.ndarray, lines: list[LineBox]) -> list[LineBox]:
-    """Clamp per-line x-height to the page distribution and re-split words."""
-    usable = [line for line in lines if line.words]
-    if not usable:
-        return []
-    page_xh = float(np.median([line.x_height for line in usable]))
-    stabilized: list[LineBox] = []
-    for line in usable:
-        xh = float(np.clip(line.x_height, 0.55 * page_xh, 1.75 * page_xh))
-        line.x_height = xh
-        line.words = detect_words(mask, line.bbox, xh)
-        if line.words:
-            stabilized.append(line)
-    return stabilized
-
-
 def _line_crop(
-    rgb: np.ndarray, line: LineBox, pad_ratio: float = 0.28
+    rgb: np.ndarray, line: dict[str, Any], pad_ratio: float = 0.28
 ) -> np.ndarray | None:
-    x, y, w, h = line.bbox
-    pad = max(3, int(round(line.x_height * pad_ratio)))
+    x, y, w, h = (int(v) for v in line["bbox"])
+    pad = max(3, int(round(float(line["x_height"]) * pad_ratio)))
     h_img, w_img = rgb.shape[:2]
     x0, y0 = max(0, x - pad), max(0, y - pad)
     x1, y1 = min(w_img, x + w + pad), min(h_img, y + h + pad)
@@ -102,62 +86,53 @@ def _line_crop(
 
 def _apply_ocr(
     rgb: np.ndarray,
-    lines: list[LineBox],
+    lines: list[dict[str, Any]],
     engine: OcrEngine,
     settings: Settings,
     budget: dict[str, int],
 ) -> int:
-    """Transcribe lines within the job-wide OCR budget. Returns line count."""
-    candidates: list[tuple[LineBox, np.ndarray]] = []
+    """Optional teacher transcription with TrOCR (slow on CPU; off by default)."""
+    candidates: list[tuple[dict[str, Any], np.ndarray]] = []
     for line in lines:
         if budget.get("remaining", 0) <= 0:
             break
-        if line.x_height < 7 or not line.words:
+        if float(line["x_height"]) < 7 or not line["words"]:
             continue
         crop = _line_crop(rgb, line)
         if crop is None or crop.shape[0] < 10 or crop.shape[1] < 12:
             continue
-        # White padding improves TrOCR's line framing.
         crop = cv2.copyMakeBorder(
             crop, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=(255, 255, 255)
         )
         candidates.append((line, crop))
-        if len(candidates) >= min(
-            settings.ocr_max_lines_per_page, budget["remaining"]
-        ):
+        if len(candidates) >= min(settings.ocr_max_lines_per_page, budget["remaining"]):
             break
-
     if not candidates:
         return 0
     started = time.perf_counter()
     results = engine.recognize_batch([crop for _line, crop in candidates])
     elapsed = time.perf_counter() - started
     processed = 0
+    from app.handwriting.builder import align_line_text
+
     for (line, _crop), result in zip(candidates, results, strict=False):
         budget["remaining"] = max(0, budget.get("remaining", 0) - 1)
         processed += 1
         if result.error or not result.text:
             continue
-        line.text = result.text
-        line.confidence = float(result.confidence)
-        line.source = "ocr"
-        # Align tokens to detected word boxes. Only single-box assignments get
-        # a word label; merged boxes stay labelled at line level.
-        from app.handwriting.builder import align_line_text
-
-        for assignment in align_line_text(
-            result.text, [w.__dict__ for w in line.words], line.x_height
-        ):
+        line["text"] = result.text
+        line["confidence"] = round(float(result.confidence), 3)
+        line["source"] = "ocr"
+        for assignment in align_line_text(result.text, line["words"], float(line["x_height"])):
             indices = assignment["indices"]
             if len(indices) == 1:
-                word = line.words[indices[0]]
-                word.text = assignment["token"]
-                word.confidence = float(result.confidence) * float(assignment["factor"])
-                word.source = "ocr"
-    logger.info(
-        "OCR batch complete",
-        extra={"stage": "ocr", "duration_ms": int(elapsed * 1000)},
-    )
+                word = line["words"][indices[0]]
+                word["text"] = assignment["token"]
+                word["confidence"] = round(
+                    float(result.confidence) * float(assignment["factor"]), 3
+                )
+                word["source"] = "ocr"
+    logger.info("OCR batch complete", extra={"stage": "ocr", "duration_ms": int(elapsed * 1000)})
     return processed
 
 
@@ -174,7 +149,7 @@ def process_document(
     page_progress_span: float = 1.0,
 ) -> DocumentProcessResult:
     """Process one uploaded reference PDF into reviewable page records."""
-    source_path = storage.absolute(document["stored_relpath"])
+    source_path = storage.document_source_path(document)
     if not source_path.exists():
         raise ProcessingError("The uploaded PDF is missing from local storage.")
 
@@ -193,7 +168,7 @@ def process_document(
         )
 
     engine = get_ocr_engine(settings)
-    ocr_available = engine.available or engine.name == "trocr"
+    ocr_available = engine.name == "trocr"
     page_records: list[dict[str, Any]] = []
     total_lines = 0
     ocr_lines = 0
@@ -271,14 +246,15 @@ def process_document(
                     page_records.append(record)
                     continue
 
-                lines = _stabilize_lines(
-                    pre.mask,
-                    detect_lines(pre.mask, settings.line_detection_sensitivity),
+                line_dicts, word_map, text_height = analyze_layout(pre.mask)
+                words_path = storage.reference_page_path(
+                    profile["id"], document["id"], page_id, "_words.png"
                 )
+                if not cv2.imwrite(str(words_path), word_map):
+                    raise ProcessingError("The word map could not be saved.")
                 if ocr_available and ocr_budget.get("remaining", 0) > 0:
-                    ocr_lines += _apply_ocr(rgb, lines, engine, settings, ocr_budget)
-                total_lines += len(lines)
-                line_dicts = [line.to_dict(index) for index, line in enumerate(lines)]
+                    ocr_lines += _apply_ocr(rgb, line_dicts, engine, settings, ocr_budget)
+                total_lines += len(line_dicts)
                 record = {
                     "id": page_id,
                     "profile_id": profile["id"],
@@ -293,6 +269,9 @@ def process_document(
                     "preview_relpath": storage.relative(preview_path),
                     "mask_relpath": storage.relative(mask_path),
                     "image_relpath": storage.relative(image_path),
+                    "words_relpath": storage.relative(words_path),
+                    "text_height": round(float(text_height), 2),
+                    "layout_version": 2,
                     "lines": line_dicts,
                     "transcription": None,
                     "quality": pre.quality,
