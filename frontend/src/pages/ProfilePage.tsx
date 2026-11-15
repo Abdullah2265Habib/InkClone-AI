@@ -71,9 +71,11 @@ export function ProfilePage() {
     if (job.status === "succeeded") {
       setJobId(null);
       setNotice(
-        job.kind === "preprocess"
-          ? "Pages analysed. Check the draft transcriptions, then build the profile."
-          : "Profile rebuilt from your reviewed samples.",
+        job.kind === "train"
+          ? "New model trained from scratch; the previous version was deleted. Open Model check to see how well it reads your handwriting."
+          : job.kind === "preprocess"
+            ? "Pages analysed."
+            : "Profile rebuilt.",
       );
     }
   };
@@ -89,14 +91,30 @@ export function ProfilePage() {
   if (!profile) return null;
 
   const ready = profile.status === "ready";
-  const canProcess = totals.pages > 0 && !jobId;
-  const canBuild = totals.labelled > 0 && !jobId;
+  const hasModel = Boolean(profile.model?.version);
+  const modelMetrics = profile.model?.metrics;
+
+  const startTraining = () =>
+    run("train", async () => {
+      const response = await api.trainProfile(profile.id);
+      setJobId(response.job.id);
+      detail.reload();
+    });
+
+  const uploadMore = async (files: File[]) => {
+    const response = await api.uploadDocuments(profile.id, files);
+    if (response.job) setJobId(response.job.id);
+    detail.reload();
+    setNotice(
+      `${files.length} PDF${files.length === 1 ? "" : "s"} saved to dataset/${response.dataset_folder ?? ""}.` +
+        (response.job ? " Retraining the model from scratch…" : " Press Retrain to include them."),
+    );
+  };
 
   const stepState = (step: number): string => {
-    if (ready) return "done";
-    if (profile.status === "review") return step <= 2 ? "done" : step === 3 ? "active" : "todo";
-    if (totals.processed > 0) return step <= 2 ? "done" : step === 3 ? "active" : "todo";
-    if (totals.pages > 0) return step === 1 ? "done" : step === 2 ? "active" : "todo";
+    if (ready && !profile.needs_retrain) return step <= 3 ? "done" : "active";
+    if (hasModel) return step <= 2 ? "done" : step === 3 ? "active" : "todo";
+    if (profile.documents.length > 0) return step === 1 ? "done" : step === 2 ? "active" : "todo";
     return step === 1 ? "active" : "todo";
   };
 
@@ -165,7 +183,7 @@ export function ProfilePage() {
       <JobProgress jobId={jobId} title="Working on this profile" onFinished={onJobFinished} />
 
       <ol className="steps" aria-label="Profile workflow">
-        {["Upload scans", "Review lines", "Build profile", "Write"].map((label, index) => (
+        {["Add PDFs", "Train model", "Check model", "Write"].map((label, index) => (
           <li key={label} className={`steps__item steps__item--${stepState(index + 1)}`}>
             <span className="steps__number">{index + 1}</span>
             <span>{label}</span>
@@ -178,34 +196,38 @@ export function ProfilePage() {
           <section className="panel" aria-labelledby="sources-heading">
             <div className="panel__head">
               <div>
-                <h2 id="sources-heading">Reference scans</h2>
+                <h2 id="sources-heading">Handwritten documents</h2>
                 <p className="muted">
-                  Add clear, evenly lit pages. More pages produce more letter variants.
+                  Stored on this computer in{" "}
+                  <code>dataset/{profile.dataset_folder ?? "…"}/</code> (never uploaded to
+                  GitHub). Adding documents retrains the model from scratch.
                 </p>
               </div>
               <button
                 type="button"
-                className="button button--primary"
+                className="button button--ghost"
+                title="Register PDFs you copied into the dataset folder yourself"
                 onClick={() =>
-                  run("process", async () => {
-                    const response = await api.processProfile(profile.id);
-                    setJobId(response.job.id);
+                  run("sync", async () => {
+                    const response = await api.syncDataset(profile.id);
+                    if (response.job) setJobId(response.job.id);
                     detail.reload();
+                    setNotice(
+                      response.added.length
+                        ? `Found ${response.added.length} new PDF(s) in the dataset folder.`
+                        : `No new PDFs in ${response.dataset_path}.`,
+                    );
                   })
                 }
-                disabled={!canProcess || busy !== null}
+                disabled={busy !== null || jobId !== null}
               >
-                {totals.pages === 0 ? "Upload first" : jobId ? "Processing…" : "Analyse pages"}
+                Sync folder
               </button>
             </div>
 
             {profile.documents.length === 0 ? (
               <FileDropzone
-                onUpload={async (files) => {
-                  await api.uploadDocuments(profile.id, files);
-                  detail.reload();
-                  setNotice(`${files.length} PDF${files.length === 1 ? "" : "s"} uploaded.`);
-                }}
+                onUpload={uploadMore}
                 hint={`Up to ${profile.limits.max_upload_mb} MB per file · ${profile.limits.max_pages_per_document} pages per PDF`}
               />
             ) : (
@@ -233,14 +255,10 @@ export function ProfilePage() {
                     </div>
                   ))}
                 </div>
-                <details className="add-more">
-                  <summary>Add more scanned PDFs</summary>
+                <details className="add-more" open={!hasModel}>
+                  <summary>Add more documents</summary>
                   <FileDropzone
-                    onUpload={async (files) => {
-                      await api.uploadDocuments(profile.id, files);
-                      detail.reload();
-                      setNotice(`${files.length} more PDF${files.length === 1 ? "" : "s"} uploaded.`);
-                    }}
+                    onUpload={uploadMore}
                     hint={`Up to ${profile.limits.max_upload_mb} MB per file`}
                   />
                 </details>
@@ -323,32 +341,64 @@ export function ProfilePage() {
           <section className="panel" aria-labelledby="build-heading">
             <div className="panel__head">
               <div>
-                <h2 id="build-heading">Learn from the reviewed pages</h2>
+                <h2 id="build-heading">Personal handwriting model</h2>
                 <p className="muted">
-                  Building extracts observed character and word shapes into a local bank. It does
-                  not train a neural network.
+                  A recognizer trained only on your pages (plus Palace-Script-style practice
+                  words). Each training starts from scratch and replaces the previous version.
                 </p>
               </div>
-              <button
-                type="button"
-                className="button button--primary"
-                disabled={!canBuild || busy !== null}
-                onClick={() =>
-                  run("build", async () => {
-                    const response = await api.buildProfile(profile.id);
-                    setJobId(response.job.id);
-                    detail.reload();
-                  })
-                }
-              >
-                {profile.status === "ready" ? "Rebuild profile" : "Build profile"}
-              </button>
+              <div className="toolbar">
+                {hasModel && (
+                  <Link className="button button--ghost" to={`/profiles/${profile.id}/model`}>
+                    Model check
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  className="button button--primary"
+                  disabled={profile.documents.length === 0 || busy !== null || jobId !== null}
+                  onClick={() => void startTraining()}
+                >
+                  {jobId ? "Training…" : hasModel ? "Retrain from scratch" : "Train model"}
+                </button>
+              </div>
             </div>
-            <p className="muted">
-              {totals.labelled === 0
-                ? "No lines are labelled yet. Open a page and type its text first."
-                : `${totals.labelled} labelled line${totals.labelled === 1 ? "" : "s"} will be used from ${totals.included} included page${totals.included === 1 ? "" : "s"}.`}
-            </p>
+            {hasModel && modelMetrics ? (
+              <dl className="facts">
+                <div>
+                  <dt>Version</dt>
+                  <dd>
+                    {profile.model?.version} · {formatDate(profile.model?.trained_at ?? null)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Words read confidently</dt>
+                  <dd>
+                    {modelMetrics.confident_words ?? 0} of {modelMetrics.words_total ?? 0}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Accuracy on your checked words</dt>
+                  <dd>
+                    {modelMetrics.test && modelMetrics.test.count
+                      ? `${((modelMetrics.test.word_accuracy ?? 0) * 100).toFixed(1)}% (${modelMetrics.test.count} held-out words)`
+                      : "Check some words to measure it"}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="muted">
+                {profile.documents.length === 0
+                  ? "Add handwritten PDFs first."
+                  : "Not trained yet. Training takes roughly 10–30 minutes on a laptop CPU."}
+              </p>
+            )}
+            {profile.needs_retrain && hasModel && (
+              <p className="muted">
+                Documents or word corrections changed since the last training — retrain to use
+                them.
+              </p>
+            )}
           </section>
         </div>
 
@@ -427,9 +477,10 @@ export function ProfilePage() {
           <section className="panel panel--quiet">
             <h2>Honest by design</h2>
             <p className="muted">
-              Generation reuses your observed strokes first, composes unseen words from observed
-              characters second, and falls back to a simple vector face for anything it has never
-              seen. Fallback use is counted in every document.
+              Generation reuses whole words the model read in your pages first, then composes
+              words from your own letters (cut where the model located them). Letters never found
+              in your pages are drawn from Palace Script adjusted to your slant and pen; every
+              fallback is counted in the document.
             </p>
           </section>
         </aside>
@@ -463,7 +514,7 @@ export function ProfilePage() {
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this profile?"
-        description="The profile, its uploaded scans, learned samples and pages are removed from local storage. Generated documents keep their files but will show a deleted profile."
+        description="The profile, its trained model, learned samples and pages are removed from local storage. Your PDFs stay in the dataset folder. Generated documents keep their files."
         confirmLabel="Delete profile"
         danger
         busy={busy === "delete-profile"}
@@ -478,8 +529,8 @@ export function ProfilePage() {
 
       <ConfirmDialog
         open={documentToDelete !== null}
-        title="Remove this scanned PDF?"
-        description="Its pages, transcriptions and stored images are deleted from this profile."
+        title="Remove this document?"
+        description="The PDF is deleted from the dataset folder and its pages are removed from this profile. Retrain afterwards to update the model."
         confirmLabel="Remove PDF"
         danger
         busy={busy === "delete-document"}
