@@ -444,7 +444,9 @@ def list_predictions(
     limit: int = 60,
 ) -> dict[str, Any]:
     _version, predictions = load_predictions(ctx, profile_id)
-    items = predictions
+    current = _current_word_boxes(ctx, profile_id)
+    items = [p for p in predictions if current.get(p["key"]) == list(p["bbox"])]
+    stale = len(predictions) - len(items)
     if view == "confident":
         items = [p for p in items if p.get("confident")]
     elif view == "uncertain":
@@ -468,6 +470,7 @@ def list_predictions(
     page = items[offset : offset + limit]
     return {
         "total": total,
+        "stale": stale,
         "offset": offset,
         "limit": limit,
         "items": [_prediction_out(profile_id, p) for p in page],
@@ -512,6 +515,21 @@ def _find_prediction(ctx: AppContext, profile_id: str, page_id: str, wid: int) -
         if p["key"] == key:
             return p
     raise NotFoundError("Word not found in the current model's results.")
+
+
+def _current_word_boxes(ctx: AppContext, profile_id: str) -> dict[str, list[int]]:
+    """``page_id:wid`` → bbox for the pages' current layout.
+
+    After a line box is edited the page's words are renumbered, so results
+    from the previous training no longer match until the model is retrained.
+    """
+    boxes: dict[str, list[int]] = {}
+    for page in ctx.store.list_pages(profile_id):
+        for line in page.get("lines") or []:
+            for word in line.get("words") or []:
+                if "wid" in word:
+                    boxes[f"{page['id']}:{word['wid']}"] = [int(v) for v in word["bbox"]]
+    return boxes
 
 
 def _page_word(ctx: AppContext, profile_id: str, page_id: str, wid: int) -> tuple[dict, dict]:

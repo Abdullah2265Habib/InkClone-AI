@@ -194,6 +194,7 @@ export type PredictionView = "all" | "confident" | "uncertain" | "verified" | "w
 
 export interface PredictionPage {
   total: number;
+  stale?: number;
   offset: number;
   limit: number;
   items: WordPrediction[];

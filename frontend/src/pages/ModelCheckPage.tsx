@@ -222,6 +222,12 @@ export function ModelCheckPage() {
               />
             </label>
           </div>
+          {page?.stale ? (
+            <Notice tone="info">
+              {page.stale} word(s) are hidden because you edited line boxes on their pages. Retrain
+              to read them again.
+            </Notice>
+          ) : null}
           <p className="muted check-help">
             Left: the word as it appears in your scan. Right: what the model read, letter by
             letter. If it is wrong, type the correct word and press Enter — corrections are used
