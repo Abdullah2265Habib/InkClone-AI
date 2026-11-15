@@ -72,6 +72,7 @@ export interface Health {
   version: string;
   storage: StorageUsage & { writable?: boolean };
   ocr: OcrStatus;
+  compute?: { kind: string; name: string; threads: number };
   limits: Limits;
   disclosure: string;
 }

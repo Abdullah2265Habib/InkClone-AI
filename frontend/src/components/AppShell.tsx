@@ -23,7 +23,6 @@ export function AppShell() {
   }, [location.pathname]);
 
   const free = health?.storage.free_bytes;
-  const ocr = health?.ocr;
 
   return (
     <div className={`shell ${menuOpen ? "shell--menu-open" : ""}`}>
@@ -75,8 +74,14 @@ export function AppShell() {
               <dd>{free === undefined ? "—" : formatBytes(free)}</dd>
             </div>
             <div>
-              <dt>Handwriting OCR</dt>
-              <dd>{ocr ? (ocr.available ? "TrOCR ready" : "Manual review") : "—"}</dd>
+              <dt>Training on</dt>
+              <dd title={health?.compute?.name}>
+                {health?.compute
+                  ? health.compute.kind === "cpu"
+                    ? `CPU · ${health.compute.threads} threads`
+                    : `GPU · ${health.compute.kind.toUpperCase()}`
+                  : "—"}
+              </dd>
             </div>
           </dl>
           <p className="sidebar__version">InkClone {health?.version ?? "1.0.0"}</p>

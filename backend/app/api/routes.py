@@ -58,9 +58,16 @@ def health(ctx: AppContext = Depends(_ctx)) -> dict[str, Any]:
             **ctx.storage.usage_bytes(),
         },
         "ocr": get_ocr_engine(ctx.settings).status(),
+        "compute": _compute_status(ctx),
         "limits": limits_payload(ctx.settings),
         "disclosure": DISCLOSURE_TEXT,
     }
+
+
+def _compute_status(ctx: AppContext) -> dict[str, Any]:
+    from app.ml.device import select_device
+
+    return select_device(ctx.settings.training_device, ctx.settings.training_threads).describe()
 
 
 # ---------------------------------------------------------------------------
