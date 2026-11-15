@@ -65,6 +65,10 @@ class TrOcrEngine(OcrEngine):
         self._load_error: str | None = None
         self._load_attempted = False
         self.available = False
+        # Keep downloaded weights inside local storage (git-ignored).
+        import os
+
+        os.environ.setdefault("HF_HOME", str(settings.storage_dir / "models"))
         try:
             import torch  # noqa: F401
             from transformers import (  # noqa: F401
