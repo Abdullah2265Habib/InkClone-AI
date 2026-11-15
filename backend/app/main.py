@@ -32,6 +32,10 @@ async def lifespan(app: FastAPI):
         extra={"stage": "startup"},
     )
     logger.info("Storage root: %s", ctx.storage.root)
+    logger.info("Dataset folder: %s", ctx.storage.dataset_root)
+    from app.services.training_service import migrate_all_profiles
+
+    migrate_all_profiles(ctx)
     yield
     ctx.jobs.shutdown()
     logger.info("InkClone stopped", extra={"stage": "shutdown"})

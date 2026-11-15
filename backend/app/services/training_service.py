@@ -47,6 +47,42 @@ def ensure_dataset_folder(ctx: AppContext, profile: dict[str, Any]) -> str:
     return folder
 
 
+def migrate_legacy_documents(ctx: AppContext, profile_id: str) -> int:
+    """Move PDFs stored by older versions (storage/.../sources) into the
+    profile's ``dataset/<folder>/`` so all handwriting PDFs live in one place."""
+    profile = ctx.store.get_profile(profile_id)
+    folder = ensure_dataset_folder(ctx, profile)
+    moved = 0
+    for document in ctx.store.list_reference_documents(profile_id):
+        if document.get("dataset_relpath") or not document.get("stored_relpath"):
+            continue
+        try:
+            source = ctx.storage.absolute(document["stored_relpath"])
+        except Exception:  # noqa: BLE001 - malformed legacy path
+            continue
+        if not source.exists():
+            continue
+        target = ctx.storage.unique_dataset_path(
+            folder, document.get("original_filename") or source.name
+        )
+        source.replace(target)
+        document["dataset_relpath"] = ctx.storage.dataset_relative(target)
+        document["stored_relpath"] = ""
+        ctx.store.save_reference_document(document)
+        moved += 1
+    if moved:
+        logger.info("moved %s legacy PDF(s) into dataset/%s", moved, folder)
+    return moved
+
+
+def migrate_all_profiles(ctx: AppContext) -> None:
+    for profile in ctx.store.list_profiles():
+        try:
+            migrate_legacy_documents(ctx, profile["id"])
+        except Exception:  # noqa: BLE001 - never block startup
+            logger.exception("dataset migration failed for %s", profile.get("id"))
+
+
 def sync_dataset_folder(ctx: AppContext, profile_id: str) -> list[dict[str, Any]]:
     """Register PDFs that were copied into the profile's dataset folder."""
     profile = ctx.store.get_profile(profile_id)
