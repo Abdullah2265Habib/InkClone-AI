@@ -19,6 +19,10 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 TEST_STORAGE = Path(tempfile.mkdtemp(prefix="inkclone-tests-"))
 os.environ["INKCLONE_STORAGE_DIR"] = str(TEST_STORAGE)
+# Never write uploaded test PDFs into the developer's real dataset folder.
+os.environ["INKCLONE_DATASET_DIR"] = str(TEST_STORAGE / "dataset")
+# Tests must not start minutes-long CPU training after each upload.
+os.environ["INKCLONE_AUTO_TRAIN_ON_UPLOAD"] = "false"
 os.environ["INKCLONE_ENVIRONMENT"] = "test"
 os.environ["INKCLONE_OCR_ENGINE"] = "none"
 os.environ["INKCLONE_LOG_LEVEL"] = "WARNING"
