@@ -218,3 +218,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---- InkClone: private, local-only data (never commit) ----
+# Handwriting source PDFs
+dataset/
+datasets/
+# Trained models, profiles, generated documents, jobs, uploads
+storage/
+models/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+# Frontend build output / deps
+frontend/node_modules/
+frontend/dist/
+# Local debug images
+inspect_*.png

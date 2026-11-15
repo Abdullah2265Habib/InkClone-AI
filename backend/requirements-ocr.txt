@@ -1,0 +1,8 @@
+# Optional handwriting recognition (CPU). Install with:
+#   pip install -r backend/requirements-ocr.txt
+# TrOCR downloads its model once from Hugging Face, then runs locally.
+# PyTorch CPU wheels are published on PyTorch's own index:
+#   pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+torch==2.5.1
+transformers==4.46.3
+safetensors==0.4.5

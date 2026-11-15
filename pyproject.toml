@@ -1,0 +1,35 @@
+[project]
+name = "inkclone-backend"
+version = "1.0.0"
+description = "Local-first handwriting profile learning and vector handwriting generation"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["backend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "N"]
+ignore = ["N802", "B008", "SIM108"]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tests/*" = ["S101", "B011"]
+"backend/app/pdf_processing/segment.py" = ["N806"]
+
+[tool.mypy]
+python_version = "3.10"
+mypy_path = "backend"
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+exclude = ["backend/tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]

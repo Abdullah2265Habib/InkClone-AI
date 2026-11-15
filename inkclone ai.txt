@@ -1,0 +1,737 @@
+Development Prompt: InkClone — AI-Powered Personalized Handwriting Generation System
+
+Act as a senior full-stack engineer, machine learning engineer, computer vision researcher, and UI/UX designer. Your task is to design and build a complete, functional application named InkClone.
+
+Do not merely create a landing page, UI mockup, or proof of concept with hardcoded outputs. Build a working end-to-end application with a clean architecture, real PDF processing, a handwriting analysis pipeline, personalized handwriting generation, SVG/PDF export, and a polished user interface.
+
+Work autonomously through implementation, testing, and debugging. Make sensible technical decisions without repeatedly asking for approval. If a sophisticated ML feature cannot be completed immediately, implement a functional baseline and clearly separate it from future improvements.
+
+1. Project Overview
+
+Project name: InkClone
+
+Tagline: Your words, your handwriting, digitally recreated.
+
+InkClone is an AI-powered application that learns a user's handwriting style from handwritten notes uploaded as PDF files. After processing the notes, the system builds a personalized handwriting profile and allows the user to type new text that can be rendered in a style resembling the reference handwriting.
+
+The system should learn more than a conventional handwriting font. It should analyze the user's letter shapes, stroke characteristics, slant, proportions, spacing, baseline, and variations in how letters appear in different contexts.
+
+For example, the letter 'a' in "can" may look different from the letter 'a' in "about." The system should preserve such differences when they are represented in the training samples and generalize to unseen text when possible.
+
+The final output must be downloadable as high-quality SVG and PDF files suitable for printing.
+
+The application is intended for handwriting research, personal document generation, accessibility, and legitimate document-personalization use. Include appropriate guidance for users to follow academic-integrity and disclosure requirements when using generated handwriting.
+
+2. Primary Goals
+
+Implement the following capabilities:
+
+Upload handwritten notes in PDF format.
+Render PDF pages into high-resolution images.
+Preprocess handwritten pages to improve analysis.
+Detect handwritten text regions and lines.
+Recognize text where possible and associate recognized characters with visual samples.
+Extract useful handwriting characteristics from the uploaded samples.
+Create and persist a personalized handwriting profile.
+Accept arbitrary typed text for handwriting generation.
+Generate text using the selected handwriting profile.
+Reproduce context-dependent letter shapes and natural variation where supported by the training data and model.
+Arrange generated text into properly formatted pages.
+Preview the result before exporting.
+Export the generated document to SVG and PDF.
+Allow users to manage, update, and delete handwriting profiles.
+Provide clear error messages, progress indicators, and processing status.
+Include automated tests and documentation for installation, architecture, limitations, and future model improvements.
+3. Recommended Technology Stack
+
+Use the following stack unless a strong technical reason justifies a change.
+
+(can use python a storng frontend framework)
+NiceGUI or Streamlit
+A suitable SVG preview and zooming implementation
+Backend
+Python
+FastAPI
+Pydantic
+MongoDB
+Machine learning and computer vision
+PyTorch for neural models
+OpenCV for image processing
+PyMuPDF for PDF rendering and inspection
+Pillow for image transformations
+A suitable handwriting-specific text recognition engine
+NumPy and scikit-image where useful
+Output generation
+Native SVG paths and shapes
+A proper SVG-to-PDF conversion library or renderer
+Standard physical page dimensions, including A4 and Letter
+Vector output wherever possible
+Development tools
+pytest for backend tests
+Vitest and React Testing Library for frontend tests
+Ruff and type checking for Python
+ESLint and TypeScript checks for the frontend
+SVG	Python SVG generation
+PDF export	CairoSVG / ReportLab
+
+Use pinned, compatible dependencies and provide all required configuration files.
+
+Do not add unnecessary infrastructure or paid services. The initial version should run locally on an ordinary development machine. GPU acceleration should be optional.
+
+4. Application Design
+
+Build a polished, modern dashboard with a professional, minimal visual identity.
+
+Use a warm paper-inspired background, dark ink typography, restrained accent colors, rounded panels, subtle borders, and clean spacing. The interface should feel like a combination of a modern document editor and an AI-powered creative tool.
+
+Avoid an overly decorative landing page. Prioritize usability and make the core workflow obvious.
+
+Main navigation
+
+Include the following sections:
+
+Dashboard
+My Handwriting Profiles
+Create Handwritten Document
+Processing History
+Settings
+Dashboard
+
+Display:
+
+A welcome heading and concise explanation.
+A primary action to create a handwriting profile.
+A primary or secondary action to create a document.
+Existing handwriting profiles.
+Recent documents.
+Processing status where relevant.
+Empty states for new users.
+
+Do not use fake statistics or pretend that documents have been generated.
+
+5. Feature A: Upload and Process Handwritten PDFs
+
+Create a dedicated workflow for training a handwriting profile.
+
+Upload interface
+
+Support:
+
+PDF uploads.
+Drag-and-drop.
+File selection.
+File validation.
+Upload progress.
+Page count and file size information.
+Page thumbnails.
+Page selection.
+Upload cancellation where feasible.
+
+Enforce configurable limits for file size and page count. Validate file types and content on the backend.
+
+Reject corrupted, encrypted, or unsupported files gracefully and explain how the user can resolve the problem.
+
+PDF preprocessing pipeline
+
+Implement a real processing pipeline:
+
+Load the uploaded PDF.
+Render its pages to images at a configurable resolution.
+Detect page boundaries and writing regions.
+Correct skew when feasible.
+Normalize brightness and contrast.
+Reduce noise without destroying thin pen strokes.
+Detect text lines and individual character regions when possible.
+Preserve the relationship between extracted samples and their source pages.
+Save intermediate results only when useful and with appropriate access controls.
+
+Do not assume every PDF contains embedded text. Scanned handwritten PDFs must be supported.
+
+Allow users to inspect extracted pages and remove irrelevant or poor-quality pages before continuing.
+
+Text recognition and correction
+
+Use a handwriting-specific recognition approach rather than relying exclusively on OCR engines designed for printed text.
+
+Where recognition is uncertain:
+
+Mark uncertain text.
+Let the user correct recognized words or lines.
+Avoid silently assigning incorrect character labels to handwriting samples.
+Record the confidence of recognition results when the underlying engine supports it.
+
+If reliable automatic character segmentation is not possible for connected cursive writing, use line-level or word-level processing instead of pretending every character has been identified correctly.
+
+6. Feature B: Learn a Personalized Handwriting Profile
+
+This is the central machine-learning feature of InkClone.
+
+The system should create a reusable profile from the uploaded notes. A profile should contain the information needed to generate handwriting in the user's style without requiring the original PDF to be uploaded every time.
+
+Characteristics to analyze
+
+Learn or estimate:
+
+Character shapes.
+Character width and height.
+Uppercase and lowercase styles.
+Stroke thickness and darkness.
+Letter slant.
+Character spacing.
+Word spacing.
+Baseline position and variation.
+Line spacing.
+Ascenders and descenders.
+Common letter connections.
+Punctuation and numeral shapes.
+Multiple observed versions of recurring characters.
+Context-dependent variations where enough examples exist.
+
+Separate the handwriting style from document layout settings. For example, changing the output page margins should not require retraining the handwriting model.
+
+Context-aware handwriting
+
+Do not implement the entire system as a single fixed font or a dictionary of one image per character.
+
+Develop a staged approach:
+
+Baseline approach
+
+Extract and store usable character, word, or line samples.
+Preserve available text labels and contextual information.
+Record geometric and stylistic properties.
+Maintain multiple examples of recurring characters rather than collapsing them into one shape.
+Use context-aware sample selection when generating new text.
+
+Advanced approach
+
+Design a handwriting synthesis interface that can be backed by a PyTorch model.
+Condition generation on both the input text and the user's handwriting profile.
+Use sequence modeling or another suitable handwriting synthesis architecture to learn dependencies between neighboring characters.
+Support inference from a saved profile.
+Allow training or fine-tuning when sufficient labeled data and computing resources are available.
+
+Do not claim that a neural model has been trained unless the training pipeline actually runs.
+
+If a suitable pretrained model is used, document its source, license, expected inputs, limitations, and any download requirements.
+
+Important training principle
+
+The system must distinguish observed handwriting evidence from inferred patterns.
+
+If the PDF does not contain enough examples of a particular letter or contextual variation, the model should fall back to a plausible learned approximation rather than claiming an exact reproduction.
+
+Do not promise perfect handwriting imitation. Build measurable improvements into the system.
+
+Profile creation workflow
+
+After processing:
+
+Display a profile name field.
+Show the number of pages and usable samples.
+Display examples of extracted handwriting.
+Show warnings about poor-quality pages or missing characters.
+Display processing and model status.
+Allow the user to save the profile.
+Allow the user to add more samples later.
+
+Persist profile metadata and the required model or sample artifacts so that the profile survives application restarts.
+
+7. Feature C: Create a Handwritten Document
+
+Build a document creation interface.
+
+Text editor
+
+Include:
+
+A large text editor.
+Paste support.
+Word and character counts.
+Basic undo and redo where appropriate.
+Clear text action.
+Autosave or an explicit save action.
+A handwriting-profile selector.
+Page-size selection.
+Margin controls.
+Line-spacing controls.
+Handwriting scale controls.
+Ink color selection.
+Background and paper-style selection.
+
+Support A4 as the default page size.
+
+Handwriting generation engine
+
+When the user submits text:
+
+Normalize the input while preserving meaningful punctuation and paragraph boundaries.
+Segment text into words and lines.
+Select or generate appropriate character sequences using the chosen profile.
+Apply learned style characteristics.
+Preserve the intended text content.
+Introduce controlled variation based on observed samples.
+Position characters and words using realistic spacing.
+Arrange lines and paragraphs on pages.
+Create SVG output with consistent physical dimensions.
+Render a preview.
+Allow the user to export the document.
+
+Do not independently rotate or distort every character by arbitrary amounts. Variations must be controlled and consistent with the learned handwriting style.
+
+Use neighboring characters, word position, and available context when selecting glyphs or generating stroke sequences.
+
+Repeated characters should not all look mechanically identical when the profile supports meaningful variation.
+
+Do not use random variation as a substitute for learning. Randomness should be constrained by the user's observed style, with a reproducible seed available for debugging.
+
+Handling unseen text
+
+The system must support words that were not present in the training samples.
+
+Use the best available synthesis strategy:
+
+Compose known character or subword samples when suitable.
+Generate unseen sequences with the configured model when available.
+Use a clearly documented fallback if neither approach can generate a reliable result.
+
+Never silently substitute missing letters with unrelated characters or drop text.
+
+Provide a useful warning when the profile has insufficient coverage or when the fallback generator is being used.
+
+8. Feature D: SVG and PDF Rendering
+
+SVG is a core requirement, not an optional screenshot export.
+
+SVG output
+
+Generate valid SVG documents containing vector paths, shapes, or other appropriate vector representations.
+
+Requirements:
+
+Set a correct viewBox and physical page dimensions.
+Preserve text position and line spacing.
+Maintain appropriate stroke width.
+Support multiple pages through separate SVG files or a clearly documented multi-page convention.
+Keep output scalable.
+Avoid embedding the original scanned PDF as the final result.
+Sanitize generated SVG and validate it before download.
+
+If the selected handwriting representation consists of raster image fragments rather than vectors, document that limitation and provide a true vector representation where feasible.
+
+PDF output
+
+Provide print-ready PDF export:
+
+A4 and Letter page sizes.
+Consistent margins.
+Correct page orientation.
+Appropriate scaling.
+No accidental clipping.
+High-quality rendering.
+Correct page breaks.
+Multiple-page support.
+
+Test the output by rendering exported PDFs back into images and checking dimensions and content bounds.
+
+Preview
+
+Build a document preview with:
+
+Page navigation.
+Zoom controls.
+Fit-to-page.
+Download actions.
+Generation status.
+Clear errors when rendering fails.
+
+Do not display a hardcoded preview unrelated to the actual generated output.
+
+9. Feature E: Handwriting Profile Management
+
+Users must be able to:
+
+View saved profiles.
+Rename profiles.
+Inspect profile details.
+Add more reference PDFs.
+Reprocess a profile.
+Delete profiles and their associated artifacts.
+See model status and known limitations.
+
+Each profile should have a stable identifier and a versioned metadata schema.
+
+Do not retrain the profile on every document generation request.
+
+Separate expensive preprocessing and training tasks from normal document-generation requests.
+
+For long-running tasks, implement a simple background-job mechanism appropriate for a local application. Polling or another straightforward job-status mechanism is acceptable.
+
+Persist task status and handle failed jobs without leaving the interface permanently loading.
+
+10. Backend API Design
+
+Implement a documented REST API. Use a consistent response format and meaningful HTTP status codes.
+
+Suggested endpoints:
+
+GET /api/health — application and dependency health.
+POST /api/profiles — create a handwriting profile.
+GET /api/profiles — list profiles.
+GET /api/profiles/{profile_id} — retrieve profile details.
+PATCH /api/profiles/{profile_id} — update profile metadata.
+DELETE /api/profiles/{profile_id} — delete a profile and its associated data.
+POST /api/profiles/{profile_id}/samples — upload additional PDF samples.
+POST /api/profiles/{profile_id}/process — start preprocessing and learning.
+GET /api/jobs/{job_id} — retrieve processing status.
+POST /api/documents — create a document-generation job.
+GET /api/documents — list saved documents.
+GET /api/documents/{document_id} — retrieve document metadata.
+GET /api/documents/{document_id}/svg — download generated SVG output.
+GET /api/documents/{document_id}/pdf — download the generated PDF.
+
+Adapt endpoint names if needed, but keep the API consistent and document every implemented endpoint.
+
+Use Pydantic schemas, appropriate validation, clean service boundaries, and structured error handling.
+
+Do not expose internal filesystem paths or sensitive exception details to clients.
+
+11. Data Model and File Storage
+
+Create database models for:
+
+HandwritingProfile
+
+ID
+Name
+Created timestamp
+Updated timestamp
+Processing status
+Model status
+Metadata and style measurements
+Version
+
+ReferenceDocument
+
+ID
+Profile ID
+Original filename
+Stored file reference
+Page count
+Processing status
+Creation timestamp
+
+ProcessingJob
+
+ID
+Associated profile or document ID
+Job type
+Status
+Progress
+Error summary
+Creation and completion timestamps
+
+GeneratedDocument
+
+ID
+Profile ID
+Document name
+Original typed text or appropriately managed content reference
+Page settings
+Generation status
+Output file references
+Creation timestamp
+
+Use database migrations where appropriate.
+
+Keep binary files outside database records unless there is a clear reason to store them in the database.
+
+Use unique generated filenames instead of trusting uploaded filenames as storage paths.
+
+12. Security and Privacy
+
+Handwriting samples can be personal data. Implement reasonable protections from the beginning.
+
+Requirements:
+
+Validate uploaded file content and size.
+Restrict upload formats to supported types.
+Prevent path traversal.
+Store files outside public static directories.
+Avoid exposing arbitrary file paths through API endpoints.
+Sanitize filenames and generated SVG.
+Apply safe resource limits to PDF processing.
+Avoid logging full assignment text or uploaded page contents unnecessarily.
+Provide profile and file deletion.
+Keep processing local by default.
+Do not transmit uploaded notes to third-party services without explicit configuration and disclosure.
+Explain the limitations of local deletion when backups or external storage are introduced.
+
+Authentication can be omitted for the first local prototype, but design the application so that multi-user access can be added without major restructuring.
+
+13. UI Pages and Components
+
+Implement all of the following:
+
+Dashboard.
+Profile list.
+Create profile page.
+PDF upload component.
+PDF page inspection and selection interface.
+Handwriting preprocessing status view.
+Profile details and extracted-sample viewer.
+Document editor.
+Handwriting settings panel.
+Generated document preview.
+Document history.
+Settings and storage controls.
+Loading, error, empty, and success states.
+
+The interface must work on common desktop screen sizes and remain usable on tablets.
+
+Use accessible labels, keyboard navigation, sensible focus management, and readable contrast.
+
+Avoid fake buttons, nonfunctional menu items, placeholder links, and decorative controls that do nothing.
+
+14. Error Handling and Reliability
+
+Handle:
+
+Invalid PDFs.
+Oversized uploads.
+Corrupted documents.
+Blank pages.
+Low-quality scans.
+Failed text recognition.
+Missing character samples.
+Insufficient training data.
+Model loading failures.
+Out-of-memory errors where recoverable.
+Generation timeouts.
+SVG rendering errors.
+PDF export failures.
+Missing or deleted profiles.
+Interrupted background jobs.
+
+Provide useful, actionable error messages.
+
+A failed training job must not leave a profile permanently marked as processing.
+
+Do not report a successful generation until the requested output files have actually been created and validated.
+
+15. Testing Requirements
+
+Write automated tests for the main user workflows.
+
+Backend tests
+Health endpoint.
+PDF validation.
+PDF rendering.
+Preprocessing of a sample document.
+Profile creation and persistence.
+Job status updates.
+Profile deletion.
+SVG generation.
+PDF generation.
+Download endpoints.
+Error handling for invalid input.
+Frontend tests
+Dashboard rendering.
+PDF upload validation.
+Profile selection.
+Document text entry.
+Generation progress.
+Preview rendering.
+Download error handling.
+End-to-end tests
+
+Demonstrate this complete workflow:
+
+Start the application.
+Upload a test handwritten PDF.
+Process the PDF.
+Create and save a profile.
+Enter new text.
+Generate handwriting.
+Preview the generated document.
+Export SVG.
+Export PDF.
+Verify that both output files exist and can be opened.
+Restart the application and verify that the saved profile remains available.
+
+Use synthetic or properly licensed test samples. Do not rely on private handwriting data.
+
+16. Machine-Learning Evaluation
+
+Build an evaluation script or documented experiment to measure:
+
+Handwriting-style similarity.
+Text recognition accuracy of generated output.
+Character and word coverage.
+Variation among repeated characters.
+Line and spacing consistency.
+Generation time.
+Exported document dimensions and clipping.
+
+Where possible, compare generated samples with held-out real handwriting from the same writer.
+
+Keep evaluation metrics separate from user-facing confidence scores. Do not invent a numerical confidence percentage unless it is supported by a defined, calibrated method.
+
+17. Implementation Plan
+
+Implement the project in the following order.
+
+Phase 1: Project foundation
+
+Inspect the development environment.
+Create the frontend and backend.
+Configure dependencies and environment variables.
+Set up database models and migrations.
+Implement health checks and a working local development setup.
+
+Phase 2: PDF processing
+
+Implement PDF upload.
+Render pages to images.
+Implement preprocessing.
+Add page previews and sample inspection.
+Add automated tests.
+
+Phase 3: Profile learning
+
+Implement handwriting analysis.
+Persist profile data.
+Store extracted samples and style measurements.
+Implement profile creation and management.
+Expose meaningful processing status.
+
+Phase 4: Handwriting generation
+
+Implement a functional baseline generator.
+Support profile-conditioned rendering.
+Add context-aware sample selection and controlled variation.
+Define a clean interface for a future or optional neural synthesis model.
+Handle unseen text explicitly.
+
+Phase 5: SVG/PDF output
+
+Generate real SVG output.
+Implement print-ready PDF export.
+Add page layout and pagination.
+Verify exported documents programmatically.
+
+Phase 6: Frontend integration
+
+Connect every interface to real backend endpoints.
+Implement profile management and document creation.
+Add progress reporting and error handling.
+Remove mock data from production workflows.
+
+Phase 7: Validation and delivery
+
+Run automated tests.
+Fix integration errors.
+Verify the complete workflow.
+Document model limitations.
+Provide exact installation and execution commands.
+
+Do not stop after completing the UI. The goal is an integrated, working application.
+
+18. Code Quality Requirements
+
+Follow these principles:
+
+Keep frontend components modular.
+Separate API routes, business logic, database operations, image processing, model inference, and rendering.
+Use typed request and response schemas.
+Avoid monolithic files.
+Avoid duplicating logic.
+Avoid hardcoded absolute paths.
+Use environment variables for configurable settings.
+Keep secrets out of source control.
+Use structured logging.
+Provide clear type annotations.
+Include docstrings for important processing functions.
+Add comments where implementation choices are not obvious.
+Avoid unnecessary abstractions.
+Keep model inference independent from the UI.
+Ensure the application can be extended to a better handwriting model without rewriting the entire codebase.
+19. Required Deliverables
+
+At the end, provide:
+
+Complete frontend source code.
+Complete backend source code.
+Database models and migrations.
+PDF preprocessing pipeline.
+Handwriting profile creation and storage.
+Functional handwriting-generation baseline.
+SVG generation and PDF export.
+Automated tests.
+Dependency and configuration files.
+A .env.example file containing only safe example values.
+A README with installation, setup, execution, troubleshooting, and architecture documentation.
+A clear explanation of which features are fully implemented, which use baseline algorithms, and which require future ML development.
+
+Include a project directory structure similar to:
+
+text
+inkclone/
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── hooks/
+│   │   ├── services/
+│   │   └── types/
+│   └── package.json
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   ├── core/
+│   │   ├── db/
+│   │   ├── models/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   ├── handwriting/
+│   │   ├── pdf_processing/
+│   │   └── rendering/
+│   ├── tests/
+│   └── requirements.txt
+├── storage/
+├── scripts/
+├── .env.example
+├── .gitignore
+└── README.md
+
+
+Adjust the structure if required by the final architecture. Do not commit uploaded handwriting samples, generated personal documents, database files, model weights, or secrets to source control.
+
+20. Final Acceptance Criteria
+
+The project is considered complete when:
+
+The application starts using documented commands.
+The frontend communicates with the real backend.
+A user can upload and process a handwritten PDF.
+The system creates a persistent handwriting profile.
+A user can enter text and generate a document using that profile.
+The generation process uses learned handwriting information rather than only displaying a hardcoded sample.
+The application supports multiple observed character variants where available.
+The output preserves the intended text and handles unseen words.
+SVG files are valid and downloadable.
+PDF files are valid, correctly sized, and printable.
+Users can preview and manage their profiles and documents.
+Errors are handled without corrupting the application's state.
+Automated tests cover the critical workflows.
+The README explains how to run and verify the application.
+Any limitations of the baseline generator are disclosed honestly.
+Final Instruction
+
+Begin by inspecting the available project directory and development environment. Then create a concise implementation checklist and start building the application.
+
+Make progress incrementally. Run the application and tests, inspect actual outputs, and fix errors as you discover them. Do not merely describe the code you would write—write it.
+
+Prioritize a reliable end-to-end application over an impressive but nonfunctional interface. In particular, do not claim that the system has learned a person's handwriting simply because it has extracted a few letters. The profile must be derived from real uploaded samples, and every fallback or approximation must be documented.
+
+The final result should be a functional, maintainable foundation for InkClone, with a working PDF-to-profile-to-text-to-SVG/PDF workflow and a clear path toward advanced, context-aware neural handwriting synthesis.
