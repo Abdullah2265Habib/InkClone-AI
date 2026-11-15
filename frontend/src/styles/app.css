@@ -2316,3 +2316,128 @@ input[type="checkbox"] {
   max-width: 40px;
   object-fit: contain;
 }
+
+/* ==========================================================================
+   Review: line box editing
+   ========================================================================== */
+.layout-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-bottom: 10px;
+}
+
+.page-viewer__canvas {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+}
+
+.page-viewer__canvas img {
+  display: block;
+  pointer-events: none;
+}
+
+.page-viewer__canvas.is-drawing {
+  cursor: crosshair;
+}
+
+.page-viewer__canvas.is-drawing .page-viewer__box {
+  pointer-events: none;
+}
+
+.page-viewer__box.is-user {
+  border-style: dashed;
+}
+
+.page-viewer__box.is-excluded {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgb(160 58 51 / 10%) 0 6px,
+    transparent 6px 12px
+  );
+  border-color: rgb(160 58 51 / 45%);
+}
+
+.page-viewer__edit {
+  position: absolute;
+  border: 2px solid var(--accent);
+  background: rgb(180 85 45 / 12%);
+  box-shadow: 0 0 0 9999px rgb(24 39 65 / 8%);
+  pointer-events: none;
+}
+
+.page-viewer__edit--new {
+  border-style: dashed;
+}
+
+.page-viewer__edit-body {
+  position: absolute;
+  inset: 0;
+  cursor: move;
+  pointer-events: auto;
+}
+
+.page-viewer__handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--surface);
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  pointer-events: auto;
+}
+
+.page-viewer__handle--nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.page-viewer__handle--ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.page-viewer__handle--sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+.page-viewer__handle--se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+
+.line-row__spacer {
+  flex: 1;
+}
+
+.line-row--excluded {
+  opacity: 0.6;
+}
+
+.line-row--excluded .line-row__crop {
+  filter: grayscale(1);
+}
+
+.word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0 6px;
+}
+
+.word-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.word-chip:hover {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.word-chip--excluded {
+  text-decoration: line-through;
+  color: var(--ink-muted);
+  background: var(--bad-soft);
+  border-color: transparent;
+}
+
+.line-row__input.is-draft {
+  color: var(--busy);
+}
