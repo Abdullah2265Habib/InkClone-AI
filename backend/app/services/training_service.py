@@ -291,6 +291,7 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
         progress=lambda f: progress(0.94 + 0.04 * f, "Extracting your letters"),
     )
     ctx.store.write_bank(profile_id, bank)
+    apply_model_drafts(ctx, profile_id, predictions)
 
     # 3) Publish: the new version becomes current, older versions are deleted.
     removed = publish_version(models_dir, new_dir)
@@ -325,6 +326,43 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
         "coverage_percent": metadata["coverage_percent"],
         "seconds": metrics["trained_seconds"],
     }
+
+
+def apply_model_drafts(
+    ctx: AppContext, profile_id: str, predictions: list[dict[str, Any]]
+) -> None:
+    """Show the model's reading as a draft on every line of the review page.
+
+    Drafts are stored with ``source="model"`` and never count as verified
+    labels; only text the user saves (or confirms) becomes ``manual``.
+    """
+    by_page: dict[str, dict[int, dict[str, Any]]] = {}
+    for pred in predictions:
+        by_page.setdefault(pred["page_id"], {})[int(pred["wid"])] = pred
+    for page in ctx.store.list_pages(profile_id):
+        preds = by_page.get(page["id"])
+        if not preds:
+            continue
+        for line in page.get("lines") or []:
+            texts: list[str] = []
+            confs: list[float] = []
+            for word in line.get("words") or []:
+                pred = preds.get(int(word.get("wid", -1)))
+                if pred is None:
+                    word.pop("model_text", None)
+                    continue
+                word["model_text"] = pred.get("prediction") or ""
+                word["model_confidence"] = round(float(pred.get("confidence") or 0.0), 3)
+                if word.get("excluded") or not word["model_text"]:
+                    continue
+                texts.append(word["model_text"])
+                confs.append(word["model_confidence"])
+            if line.get("source") in {"manual", "ocr"} and line.get("text"):
+                continue
+            line["text"] = " ".join(texts)
+            line["source"] = "model" if texts else "none"
+            line["confidence"] = round(float(np.mean(confs)), 3) if confs else 0.0
+        ctx.store.save_page(page)
 
 
 def _metrics_summary(metrics: dict[str, Any]) -> dict[str, Any]:
