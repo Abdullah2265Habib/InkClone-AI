@@ -2166,23 +2166,18 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
-  border-left: 4px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   overflow: hidden;
 }
 
-.word-card--right,
-.word-card--confident {
-  border-left-color: var(--ok);
-}
-
 .word-card--wrong {
-  border-left-color: var(--bad);
+  border-color: var(--bad);
+  box-shadow: 0 0 0 1px var(--bad-soft);
 }
 
 .word-card--uncertain {
-  border-left-color: var(--warn);
+  border-color: var(--line-strong);
 }
 
 .word-card__scan {
