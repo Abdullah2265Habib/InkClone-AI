@@ -307,6 +307,20 @@ def update_page(
     return page_out(page, profile_id, include_lines=True)
 
 
+@router.patch("/profiles/{profile_id}/pages/{page_id}/layout")
+def edit_page_layout(
+    profile_id: str,
+    page_id: str,
+    payload: dict[str, Any] = Body(...),
+    ctx: AppContext = Depends(_ctx),
+):
+    """Redraw/add line boxes or exclude lines/words (see layout_service)."""
+    from app.services.layout_service import edit_layout
+
+    page = edit_layout(ctx, profile_id, page_id, payload)
+    return page_out(page, profile_id, include_lines=True)
+
+
 @router.get("/profiles/{profile_id}/pages/{page_id}/preview")
 def page_preview(profile_id: str, page_id: str, ctx: AppContext = Depends(_ctx)):
     page = ctx.store.get_page(profile_id, page_id)

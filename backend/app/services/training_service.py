@@ -191,7 +191,21 @@ def process_pending_documents(ctx: AppContext, profile_id: str, progress) -> int
             page_progress_base=index / max(1, len(pending)),
             page_progress_span=1.0 / max(1, len(pending)),
         )
-    return len(pending)
+    # Pages analysed by an older layout version: re-run layout from the
+    # stored mask (fast), keeping labels and user edits.
+    from app.pdf_processing.layout import LAYOUT_VERSION
+    from app.services.layout_service import relayout_page
+
+    stale = [
+        page
+        for page in ctx.store.list_pages(profile_id)
+        if page.get("status") == "processed"
+        and int(page.get("layout_version") or 1) < LAYOUT_VERSION
+    ]
+    for n, page in enumerate(stale):
+        relayout_page(ctx, page)
+        progress((n + 1) / len(stale), f"Updating line detection ({n + 1}/{len(stale)} pages)")
+    return len(pending) + len(stale)
 
 
 def run_teacher(ctx: AppContext, pages: list[dict[str, Any]], progress) -> int:

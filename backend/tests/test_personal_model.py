@@ -133,3 +133,19 @@ def test_model_endpoints_require_training(client):
     created = client.post("/api/profiles", json={"name": "Untrained"}).json()
     response = client.get(f"/api/profiles/{created['id']}/model")
     assert response.status_code == 404
+
+
+def test_tall_graphics_do_not_merge_lines():
+    mask = _page_with_lines()
+    cv2.line(mask, (20, 20), (20, mask.shape[0] - 20), 255, 4)  # margin rule
+    lines, _map, _th = analyze_layout(mask)
+    assert len(lines) == 3
+
+
+def test_user_line_box_forces_one_line():
+    mask = _page_with_lines()
+    # A box covering the first two lines' left halves becomes a single line.
+    lines, _map, _th = analyze_layout(mask, forced_lines=[[30, 20, 300, 230]])
+    forced = [line for line in lines if line["user_box"]]
+    assert len(forced) == 1
+    assert len(lines) == 4  # forced + rest of line 1 + rest of line 2 + line 3

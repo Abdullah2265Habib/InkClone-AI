@@ -28,7 +28,11 @@ TEACHER_VERSION = 1
 
 
 def clean_line_image(word_map: np.ndarray, line: dict[str, Any], pad: int = 14) -> np.ndarray:
-    ids = [int(w["wid"]) + 1 for w in line.get("words") or [] if "wid" in w]
+    ids = [
+        int(w["wid"]) + 1
+        for w in line.get("words") or []
+        if "wid" in w and not w.get("excluded")
+    ]
     x, y, w, h = (int(v) for v in line["bbox"])
     y0, x0 = max(0, y - pad), max(0, x - pad)
     region = word_map[y0 : y + h + pad, x0 : x + w + pad]
@@ -67,7 +71,13 @@ def label_pages(
             continue
         lines = page.get("lines") or []
         candidates = sorted(
-            (line for line in lines if len(line.get("words") or []) >= 2 and not line.get("text")),
+            (
+                line
+                for line in lines
+                if len(line.get("words") or []) >= 2
+                and not line.get("excluded")
+                and line.get("source") not in {"manual", "ocr"}
+            ),
             key=_line_score,
             reverse=True,
         )[: min(per_page, budget_lines - done)]

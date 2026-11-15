@@ -25,7 +25,7 @@ import numpy as np
 from app.core.config import Settings
 from app.core.errors import ProcessingError, ValidationError
 from app.core.logging import get_logger
-from app.pdf_processing.layout import analyze_layout
+from app.pdf_processing.layout import LAYOUT_VERSION, analyze_layout
 from app.pdf_processing.ocr import OcrEngine, get_ocr_engine
 from app.pdf_processing.preprocess import preprocess_page
 from app.pdf_processing.render import render_page
@@ -271,7 +271,7 @@ def process_document(
                     "image_relpath": storage.relative(image_path),
                     "words_relpath": storage.relative(words_path),
                     "text_height": round(float(text_height), 2),
-                    "layout_version": 2,
+                    "layout_version": LAYOUT_VERSION,
                     "lines": line_dicts,
                     "transcription": None,
                     "quality": pre.quality,

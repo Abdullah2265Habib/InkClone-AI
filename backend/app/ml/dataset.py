@@ -76,8 +76,12 @@ def iter_page_words(
         return
     text_height = float(page.get("text_height") or 0.0)
     for li, line in enumerate(page.get("lines") or []):
+        if line.get("excluded"):
+            continue  # the user dropped this line
         line_xh = float(line.get("x_height") or 20)
         for wi, word in enumerate(line.get("words") or []):
+            if word.get("excluded"):
+                continue
             if "wid" not in word or not is_word_candidate(word, line_xh, text_height):
                 continue
             crop = word_ink(word_map, word)
