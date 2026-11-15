@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     training_preset: Literal["fast", "balanced", "best"] = "balanced"
     training_threads: int = Field(default=0, ge=0, le=64)  # 0 = auto
     min_pseudo_label_confidence: float = Field(default=0.80, ge=0.0, le=1.0)
+    # Lines read once by the TrOCR teacher (≈4 s each on CPU, cached in the
+    # page records). Its word labels are cross-checked before training.
+    teacher_lines_budget: int = Field(default=360, ge=0, le=20000)
 
     # --- Document generation ------------------------------------------------
     max_document_chars: int = Field(default=12_000, ge=100, le=100_000)

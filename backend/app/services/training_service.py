@@ -158,6 +158,29 @@ def process_pending_documents(ctx: AppContext, profile_id: str, progress) -> int
     return len(pending)
 
 
+def run_teacher(ctx: AppContext, pages: list[dict[str, Any]], progress) -> int:
+    """Budgeted TrOCR pass over new pages (skipped if TrOCR is unavailable)."""
+    from app.ml.dataset import usable_pages
+    from app.ml.teacher import label_pages
+    from app.pdf_processing.ocr import TrOcrEngine
+
+    budget = int(ctx.settings.teacher_lines_budget)
+    if budget <= 0:
+        return 0
+    engine = TrOcrEngine(ctx.settings)
+    if not engine._imports_ok:
+        logger.info("TrOCR teacher unavailable; training with self-labels only")
+        return 0
+    return label_pages(
+        ctx.store.root,
+        usable_pages(pages),
+        engine=engine,
+        budget_lines=budget,
+        save_page=ctx.store.save_page,
+        progress=progress,
+    )
+
+
 def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[str, Any]:
     from app.ml.dataset import collect_words
     from app.ml.trainer import (
@@ -169,8 +192,10 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
 
     # 1) Analyze new or outdated PDFs (cached afterwards; the model itself is
     #    always trained from scratch).
-    process_pending_documents(ctx, profile_id, lambda f, s: progress(0.12 * f, s))
+    process_pending_documents(ctx, profile_id, lambda f, s: progress(0.05 * f, s))
 
+    pages = ctx.store.list_pages(profile_id)
+    run_teacher(ctx, pages, lambda f, s: progress(0.05 + 0.07 * f, s))
     pages = ctx.store.list_pages(profile_id)
     progress(0.12, "Collecting word images from your pages")
     words = collect_words(

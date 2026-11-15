@@ -25,6 +25,7 @@ os.environ["INKCLONE_DATASET_DIR"] = str(TEST_STORAGE / "dataset")
 os.environ["INKCLONE_AUTO_TRAIN_ON_UPLOAD"] = "false"
 os.environ["INKCLONE_ENVIRONMENT"] = "test"
 os.environ["INKCLONE_OCR_ENGINE"] = "none"
+os.environ["INKCLONE_TEACHER_LINES_BUDGET"] = "0"
 os.environ["INKCLONE_LOG_LEVEL"] = "WARNING"
 os.environ["INKCLONE_SERVE_FRONTEND"] = "false"
 
