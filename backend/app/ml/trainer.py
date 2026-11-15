@@ -38,7 +38,7 @@ from app.ml.charset import CASE_AMBIGUOUS, CHARS, NUM_CLASSES
 from app.ml.ctc import char_boundaries, edit_distance, forced_align, greedy_decode
 from app.ml.dataset import RealWord
 from app.ml.images import frames_to_crop_x
-from app.ml.lexicon import Lexicon, match_word
+from app.ml.lexicon import Lexicon, ctc_nll, match_word, split_punct
 from app.ml.model import CRNN, count_parameters
 from app.ml.synth import discover_fonts, has_palace_script, load_lexicon
 from app.ml.train_core import (
@@ -91,8 +91,11 @@ def decode_words(
     lexicon: Lexicon,
     *,
     align: bool = False,
+    temperature: float = 3.0,
     progress: Callable[[float], None] | None = None,
 ) -> list[Prediction]:
+    """Read words. Lexicon matching uses temperature-softened probabilities
+    (the model is over-confident on real ink); confidence uses the raw ones."""
     out: list[Prediction] = []
     chunk = 256
     for start in range(0, len(words), chunk):
@@ -101,9 +104,11 @@ def decode_words(
         for word, lp in zip(batch, lps, strict=False):
             arr = lp.numpy()
             greedy = greedy_decode(arr)
-            match = match_word(lp, greedy.text, lexicon) if greedy.text else None
+            soft = torch.log_softmax(lp / temperature, dim=-1)
+            match = match_word(soft, greedy.text, lexicon) if greedy.text else None
             text = match.text if match else ""
-            nll = (match.nll / max(1, len(text))) if match and text else 99.0
+            raw_nll = ctc_nll(lp, [text])[0] if text else float("inf")
+            nll = (raw_nll / max(1, len(text))) if text and np.isfinite(raw_nll) else 99.0
             confidence = float(np.exp(-nll)) if text else 0.0
             ranges: list[tuple[float, float, float]] = []
             if align and text:
@@ -137,12 +142,39 @@ def decode_words(
 
 
 def accept_pseudo(pred: Prediction, min_conf: float) -> bool:
+    """Is this reading reliable enough to train on (and to cut letters from)?"""
     if not pred.text or len(pred.text) > 24:
         return False
+    if pred.in_lexicon and pred.text == pred.raw:
+        return pred.confidence >= min_conf
     if pred.in_lexicon:
-        return pred.confidence >= min_conf and pred.margin >= 0.8
+        # A dictionary correction of the raw reading: only small, clear fixes.
+        letters = sum(ch.isalpha() for ch in pred.text)
+        return (
+            letters >= 4
+            and edit_distance(pred.text, pred.raw) <= 1
+            and pred.margin >= 1.0
+            and pred.confidence >= 0.5 * min_conf
+        )
     # Numbers, codes and acronyms: require a confident, unambiguous read.
     return pred.confidence >= max(min_conf, 0.9) and pred.text == pred.raw
+
+
+def teacher_agrees(label: str, pred: Prediction, lexicon: Lexicon) -> bool:
+    """Cross-check a TrOCR word label against the personal model's reading."""
+    if not label or len(label) > 24:
+        return False
+    _lead, core, _trail = split_punct(label)
+    plausible = (
+        core.lower() in lexicon
+        or (core.isupper() and 2 <= len(core) <= 6)
+        or any(ch.isdigit() for ch in core)
+    )
+    if not plausible:
+        return False
+    readings = {pred.raw, pred.text}
+    budget = max(1, int(0.45 * len(label)))
+    return any(edit_distance(_case_fold(r), _case_fold(label)) <= budget for r in readings)
 
 
 def evaluate(preds: list[Prediction], truths: list[str]) -> dict[str, Any]:
@@ -236,6 +268,7 @@ def train_personal_model(
     rounds = int(cfg["rounds"])
     pool = [w for w in words if w.key not in test_keys]
     pseudo_counts: list[int] = []
+    teacher_counts: list[int] = []
     base = 0.50
     per_round = 0.38 / max(1, rounds)
     for r in range(rounds):
@@ -250,15 +283,20 @@ def train_personal_model(
             ),
         )
         pseudo: list[Sample] = []
+        teacher_used = 0
         for word, pred in zip(pool, preds, strict=False):
             if word.label_source == "manual":
                 continue
-            if accept_pseudo(pred, min_pseudo_confidence):
+            if word.label_source == "ocr" and teacher_agrees(word.label, pred, lexicon):
+                # Two independent readers roughly agree: trust the teacher's
+                # full transcription (it fixes the personal model's errors).
+                teacher_used += 1
+                pseudo.append(Sample(word.image, word.label, weight=1.0, source="pseudo"))
+            elif accept_pseudo(pred, min_pseudo_confidence):
                 weight = 0.5 + 0.5 * pred.confidence
                 pseudo.append(Sample(word.image, pred.text, weight=weight, source="pseudo"))
-            elif word.label_source == "ocr" and word.label == pred.text and pred.text:
-                pseudo.append(Sample(word.image, pred.text, weight=0.8, source="pseudo"))
         pseudo_counts.append(len(pseudo))
+        teacher_counts.append(teacher_used)
         check_stop()
         synth_slice = rng.sample(synthetic, min(len(synthetic), max(4000, len(pseudo))))
         mix = pseudo + verified_samples * 3 + synth_slice
@@ -348,6 +386,8 @@ def train_personal_model(
         "verified_words": len(verified),
         "verified_test_words": len(test_words),
         "pseudo_labels_per_round": pseudo_counts,
+        "teacher_labels_per_round": teacher_counts,
+        "teacher_words": sum(1 for w in words if w.label_source == "ocr"),
         "confident_words": confident,
         "confident_ratio": round(confident / max(1, len(words)), 4),
         "test": test_metrics,
