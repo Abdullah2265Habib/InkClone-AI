@@ -12,10 +12,10 @@ BANK_SCHEMA_VERSION = 1
 SETTINGS_SCHEMA_VERSION = 1
 
 PROFILE_STATUSES = {"draft", "uploading", "processing", "review", "ready", "failed"}
-PROFILE_MODEL_STATUSES = {"untrained", "baseline", "insufficient", "unavailable"}
+PROFILE_MODEL_STATUSES = {"untrained", "baseline", "trained", "insufficient", "unavailable"}
 
 JOB_STATUSES = {"queued", "running", "succeeded", "failed", "cancelled"}
-JOB_KINDS = {"preprocess", "build", "generate"}
+JOB_KINDS = {"preprocess", "build", "train", "generate"}
 
 GENERATED_STATUSES = {"queued", "generating", "ready", "failed"}
 

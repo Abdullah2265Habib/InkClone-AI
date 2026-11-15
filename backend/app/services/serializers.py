@@ -44,6 +44,9 @@ def profile_summary(profile: dict[str, Any]) -> dict[str, Any]:
         "error": profile.get("error"),
         "ocr_engine": profile.get("ocr_engine"),
         "version": profile.get("version", 1),
+        "dataset_folder": profile.get("dataset_folder"),
+        "model": profile.get("model"),
+        "needs_retrain": bool(profile.get("needs_retrain")),
         "created_at": profile.get("created_at"),
         "updated_at": profile.get("updated_at"),
     }

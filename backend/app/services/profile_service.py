@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +44,11 @@ async def read_upload_limited(upload: UploadFile, max_bytes: int) -> bytes:
 
 
 def create_profile(ctx: AppContext, name: str) -> dict[str, Any]:
-    return ctx.store.create_profile(name)
+    from app.services.training_service import ensure_dataset_folder
+
+    profile = ctx.store.create_profile(name)
+    ensure_dataset_folder(ctx, profile)
+    return ctx.store.get_profile(profile["id"])
 
 
 def list_profiles(ctx: AppContext) -> list[dict[str, Any]]:
@@ -91,8 +94,10 @@ async def upload_documents(
             f"A profile can reference at most {ctx.settings.max_documents_per_profile} PDFs."
         )
 
+    from app.services.training_service import ensure_dataset_folder
+
+    folder = ensure_dataset_folder(ctx, profile)
     created: list[dict[str, Any]] = []
-    sources = ctx.storage.sources_dir(profile_id)
     for upload in uploads:
         original = (upload.filename or "notes.pdf").strip()[:255] or "notes.pdf"
         data = await read_upload_limited(upload, ctx.settings.max_upload_bytes)
@@ -102,19 +107,18 @@ async def upload_documents(
             ctx.settings.max_upload_bytes,
             ctx.settings.max_pages_per_document,
         )
-        stored_name = f"{uuid.uuid4().hex}.pdf"
-        stored_path = sources / stored_name
+        # PDFs live in dataset/<profile folder>/ (created automatically).
+        stored_path = ctx.storage.unique_dataset_path(folder, original)
         try:
             stored_path.write_bytes(data)
             info = inspect_pdf(stored_path, ctx.settings.max_pages_per_document)
         except Exception:
             stored_path.unlink(missing_ok=True)
             raise
-        relative = ctx.storage.relative(stored_path)
         document = ctx.store.create_reference_document(
             profile_id,
             original_filename=original,
-            stored_relpath=relative,
+            dataset_relpath=ctx.storage.dataset_relative(stored_path),
             page_count=info.page_count,
             size_bytes=len(data),
         )
@@ -125,15 +129,37 @@ async def upload_documents(
         if profile.get("status") in {"draft", "failed"}:
             profile["status"] = "uploading"
         profile["error"] = None
+        profile["needs_retrain"] = True
         ctx.store.save_profile(profile)
     return created
+
+
+def upload_and_train(ctx: AppContext, profile_id: str, documents: list[dict[str, Any]]):
+    """After an upload: retrain from scratch when auto-training is enabled."""
+    from app.services.training_service import start_training
+
+    if not documents or not ctx.settings.auto_train_on_upload:
+        return None
+    job, _profile = start_training(ctx, profile_id)
+    return job
 
 
 def delete_reference_document(ctx: AppContext, profile_id: str, document_id: str) -> None:
     if _has_active_job(ctx, profile_id):
         raise ConflictError("Wait for the current job to finish before deleting a reference PDF.")
+    document = ctx.store.get_reference_document(profile_id, document_id)
     ctx.store.delete_reference_document(profile_id, document_id)
+    if document.get("dataset_relpath"):
+        # Removing a document from the profile removes its PDF from the
+        # dataset folder too, otherwise "sync" would re-add it.
+        try:
+            ctx.storage.document_source_path(document).unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001 - best effort
+            logger.warning("could not delete dataset PDF for %s", document_id)
     _refresh_profile_counts(ctx, profile_id)
+    profile = ctx.store.get_profile(profile_id)
+    profile["needs_retrain"] = True
+    ctx.store.save_profile(profile)
 
 
 def _refresh_profile_counts(ctx: AppContext, profile_id: str) -> None:
