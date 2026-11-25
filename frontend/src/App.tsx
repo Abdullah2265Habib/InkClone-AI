@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
+import { AlphabetPage } from "./pages/AlphabetPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DocumentPage } from "./pages/DocumentPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
@@ -28,6 +29,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route index element={<DashboardPage />} />
           <Route path="profiles/:profileId" element={<ProfilePage />} />
+          <Route path="profiles/:profileId/alphabet" element={<AlphabetPage />} />
           <Route path="profiles/:profileId/review/:pageId" element={<ReviewPage />} />
           <Route path="profiles/:profileId/model" element={<ModelCheckPage />} />
           <Route path="generate" element={<GeneratePage />} />

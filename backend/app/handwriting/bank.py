@@ -85,6 +85,29 @@ def _clean_piece(piece: np.ndarray) -> np.ndarray:
     return (keep[labels] * 255).astype(np.uint8)
 
 
+def cap_samples(samples: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Keep the best ``limit`` glyphs, rejecting shape outliers first.
+
+    Verified samples rank above guessed ones, then quality and finally id so
+    the choice is deterministic across runs. Shared with the alphabet sheet so
+    both sources cap glyph banks the same way.
+    """
+    ordered = sorted(
+        samples, key=lambda s: (not s.get("verified"), -float(s["quality"]), s["id"])
+    )
+    if len(ordered) <= limit:
+        return ordered
+    widths = np.array([s["width"] for s in ordered])
+    heights = np.array([s["height"] for s in ordered])
+    mw, mh = np.median(widths), np.median(heights)
+    sane = [
+        s
+        for s in ordered
+        if 0.55 * mw <= s["width"] <= 1.7 * mw and 0.6 * mh <= s["height"] <= 1.6 * mh
+    ]
+    return (sane or ordered)[:limit]
+
+
 def build_bank(
     root: Path,
     profile: dict[str, Any],
@@ -287,30 +310,17 @@ def build_bank(
         if progress:
             progress((n + 1) / max(1, len(pages)))
 
-    def cap(samples: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
-        ordered = sorted(
-            samples, key=lambda s: (not s.get("verified"), -float(s["quality"]), s["id"])
-        )
-        if len(ordered) <= limit:
-            return ordered
-        # Reject outlier shapes (bad cuts) before keeping the best.
-        widths = np.array([s["width"] for s in ordered])
-        heights = np.array([s["height"] for s in ordered])
-        mw, mh = np.median(widths), np.median(heights)
-        sane = [
-            s
-            for s in ordered
-            if 0.55 * mw <= s["width"] <= 1.7 * mw and 0.6 * mh <= s["height"] <= 1.6 * mh
-        ]
-        return (sane or ordered)[:limit]
-
-    chars_out = {ch: cap(s, settings.max_samples_per_char) for ch, s in sorted(chars.items())}
+    chars_out = {
+        ch: cap_samples(s, settings.max_samples_per_char) for ch, s in sorted(chars.items())
+    }
     words_out: dict[str, list[dict[str, Any]]] = {}
     total = 0
     for word, samples in sorted(words.items(), key=lambda item: -len(item[1])):
         if total >= settings.max_word_samples:
             break
-        keep = cap(samples, min(settings.max_samples_per_word, settings.max_word_samples - total))
+        keep = cap_samples(
+            samples, min(settings.max_samples_per_word, settings.max_word_samples - total)
+        )
         words_out[word] = keep
         total += len(keep)
 

@@ -238,6 +238,26 @@ class LocalStore:
             self._write_json(self.bank_path(profile_id), bank)
 
     # ------------------------------------------------------------------
+    # Alphabet sheet
+    # ------------------------------------------------------------------
+    def alphabet_path(self, profile_id: str) -> Path:
+        return self._profile_dir(profile_id) / "alphabet.json"
+
+    def read_alphabet(self, profile_id: str) -> dict[str, Any] | None:
+        return self._read_json(self.alphabet_path(profile_id))
+
+    def write_alphabet(self, profile_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        record = dict(record)
+        record["updated_at"] = utcnow_iso()
+        with _LOCK:
+            self._write_json(self.alphabet_path(profile_id), record)
+        return record
+
+    def delete_alphabet(self, profile_id: str) -> None:
+        with _LOCK:
+            self.alphabet_path(profile_id).unlink(missing_ok=True)
+
+    # ------------------------------------------------------------------
     # Reference documents and pages
     # ------------------------------------------------------------------
     def create_reference_document(
@@ -351,6 +371,10 @@ class LocalStore:
 
     def save_page(self, page: dict[str, Any]) -> dict[str, Any]:
         with _LOCK:
+            # A long job may finish a page after the user removed its PDF;
+            # never resurrect a deleted document folder.
+            if not self._doc_path(page["profile_id"], page["document_id"]).exists():
+                raise NotFoundError("This page's document was removed.")
             self._write_json(
                 self._page_path(page["profile_id"], page["document_id"], page["id"]), page
             )

@@ -93,6 +93,9 @@ export function ProfilePage() {
   const ready = profile.status === "ready";
   const hasModel = Boolean(profile.model?.version);
   const modelMetrics = profile.model?.metrics;
+  const alphabet = profile.alphabet;
+  const alphabetConfirmed = alphabet?.confirmed ?? 0;
+  const canTrain = profile.documents.length > 0 || alphabetConfirmed > 0;
 
   const startTraining = () =>
     run("train", async () => {
@@ -114,7 +117,7 @@ export function ProfilePage() {
   const stepState = (step: number): string => {
     if (ready && !profile.needs_retrain) return step <= 3 ? "done" : "active";
     if (hasModel) return step <= 2 ? "done" : step === 3 ? "active" : "todo";
-    if (profile.documents.length > 0) return step === 1 ? "done" : step === 2 ? "active" : "todo";
+    if (canTrain) return step === 1 ? "done" : step === 2 ? "active" : "todo";
     return step === 1 ? "active" : "todo";
   };
 
@@ -183,7 +186,7 @@ export function ProfilePage() {
       <JobProgress jobId={jobId} title="Working on this profile" onFinished={onJobFinished} />
 
       <ol className="steps" aria-label="Profile workflow">
-        {["Add PDFs", "Train model", "Check model", "Write"].map((label, index) => (
+        {["Add samples", "Train model", "Check model", "Write"].map((label, index) => (
           <li key={label} className={`steps__item steps__item--${stepState(index + 1)}`}>
             <span className="steps__number">{index + 1}</span>
             <span>{label}</span>
@@ -338,12 +341,52 @@ export function ProfilePage() {
             </section>
           )}
 
+          <section className="panel" aria-labelledby="alphabet-heading">
+            <div className="panel__head">
+              <div>
+                <h2 id="alphabet-heading">Alphabet sheet</h2>
+                <p className="muted">
+                  Optional but the most reliable way to teach every letter and digit. Upload one
+                  PDF with each character written as a separate word, in a–z, A–Z, 0–9 order.
+                  Verified glyphs train the recognizer and are reused when drawing new text.
+                </p>
+              </div>
+              <div className="toolbar">
+                <Link
+                  className="button button--ghost"
+                  to={`/profiles/${profile.id}/alphabet`}
+                >
+                  {alphabet?.has_source ? "Review alphabet" : "Teach alphabet"}
+                </Link>
+              </div>
+            </div>
+            {alphabet && alphabet.has_source ? (
+              <>
+                <ProgressBar
+                  value={alphabet.total ? alphabet.confirmed / alphabet.total : 0}
+                  label="Characters verified"
+                  stage={`${alphabet.confirmed}/${alphabet.total}`}
+                />
+                <p className="muted">
+                  {alphabet.status === "ready"
+                    ? "Every character is verified. Retrain to apply any changes."
+                    : `${alphabet.missing} character${alphabet.missing === 1 ? "" : "s"} still need attention on the alphabet page.`}
+                </p>
+              </>
+            ) : (
+              <p className="muted">
+                No alphabet sheet yet. Without one, the model learns letters only from words it
+                can read or that you check.
+              </p>
+            )}
+          </section>
+
           <section className="panel" aria-labelledby="build-heading">
             <div className="panel__head">
               <div>
                 <h2 id="build-heading">Personal handwriting model</h2>
                 <p className="muted">
-                  A recognizer trained only on your pages (plus Palace-Script-style practice
+                  A recognizer trained from your samples (plus Palace-Script-style practice
                   words). Each training starts from scratch and replaces the previous version.
                 </p>
               </div>
@@ -356,7 +399,12 @@ export function ProfilePage() {
                 <button
                   type="button"
                   className="button button--primary"
-                  disabled={profile.documents.length === 0 || busy !== null || jobId !== null}
+                  disabled={!canTrain || busy !== null || jobId !== null}
+                  title={
+                    canTrain
+                      ? undefined
+                      : "Add a PDF or verify glyphs on an alphabet sheet first"
+                  }
                   onClick={() => void startTraining()}
                 >
                   {jobId ? "Training…" : hasModel ? "Retrain from scratch" : "Train model"}
@@ -385,18 +433,31 @@ export function ProfilePage() {
                       : "Check some words to measure it"}
                   </dd>
                 </div>
+                {typeof modelMetrics.alphabet_letters === "number" &&
+                  modelMetrics.alphabet_letters > 0 && (
+                    <div>
+                      <dt>Alphabet supervision</dt>
+                      <dd>
+                        {modelMetrics.alphabet_letters} verified glyph
+                        {modelMetrics.alphabet_letters === 1 ? "" : "s"}
+                        {modelMetrics.alphabet_characters
+                          ? ` · ${modelMetrics.alphabet_characters} distinct characters`
+                          : ""}
+                      </dd>
+                    </div>
+                  )}
               </dl>
             ) : (
               <p className="muted">
-                {profile.documents.length === 0
-                  ? "Add handwritten PDFs first."
-                  : "Not trained yet. Training takes roughly 10–30 minutes on a laptop CPU."}
+                {canTrain
+                  ? "Not trained yet. Training takes roughly 10–30 minutes on a laptop CPU."
+                  : "Add handwritten PDFs or verify an alphabet sheet first."}
               </p>
             )}
             {profile.needs_retrain && hasModel && (
               <p className="muted">
-                Documents or word corrections changed since the last training — retrain to use
-                them.
+                Documents, alphabet glyphs or word corrections changed since the last training —
+                retrain to use them.
               </p>
             )}
           </section>

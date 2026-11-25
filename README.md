@@ -19,7 +19,9 @@ Everything runs locally on CPU. Your PDFs and trained models never leave the mac
    - then self-trained on the writer's own pages: a reading becomes a training label only
      when the CTC likelihood supports a dictionary word with a clear margin;
    - words you confirm or correct on the **Model check** page are used as true labels and
-     a held-out part of them measures real accuracy.
+     a held-out part of them measures real accuracy;
+   - verified glyphs from an **Alphabet sheet** (below) are used as high-weight letter
+     labels, so characters the model would otherwise guess are learned directly.
 4. **Letters for generation** – letters are cut from confidently read words at the
    model's CTC alignment boundaries. Letters never found in your pages are drawn from
    Palace Script adjusted to your slant and pen width (counted as fallbacks).
@@ -28,6 +30,25 @@ Everything runs locally on CPU. Your PDFs and trained models never leave the mac
 Adding or removing documents (or correcting words) marks the profile for retraining.
 Uploads retrain automatically; the new model version replaces the previous one, which is
 deleted.
+
+## Alphabet sheet
+
+`/profiles/<id>/alphabet` is the most reliable way to teach every character. Write the
+62 characters `a–z A–Z 0–9` in that exact order, **one character per separate word**
+(three rows — lowercase, uppercase, digits — is the most robust layout), and upload one
+PDF. Glyphs are found with the normal page pipeline, matched to the sequence
+line-by-line, and shown for review.
+
+- A row whose glyph count matches its expected group is labelled automatically.
+  Anything ambiguous is marked **Check** and is not used until you verify it.
+- You can retype a character, verify/unverify a glyph, delete a stray detection, or
+  confirm all labelled glyphs.
+- Confirmed glyphs become high-weight recognizer labels and verified glyphs for
+  handwriting generation; training is allowed even with no ordinary PDFs.
+
+The alphabet sheet is optional but strongly recommended: without it, rare letters,
+capitals and digits are learned only from words the model could already read or that
+you checked.
 
 ## Model check page
 
@@ -82,6 +103,10 @@ files are git-ignored. Nothing is uploaded anywhere.
 - The recognizer is trained without hand-made labels at first, so readings of rare
   words, symbols and equations are less reliable; checking ~50–100 words on the Model
   check page and retraining improves it noticeably.
+- An alphabet sheet only helps when characters are separated and written in the
+  required order. If a character is joined to its neighbour, missed, or replaced by a
+  decoration, the affected glyphs are flagged on the review page instead of being
+  silently mislabelled; correct or delete them before retraining.
 - Generation composes your real letters; it does not synthesize new stroke shapes with a
   neural generator.
 - The optional TrOCR teacher (`INKCLONE_OCR_ENGINE=trocr`) is ~4 s per line on CPU.

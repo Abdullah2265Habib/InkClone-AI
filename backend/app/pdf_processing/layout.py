@@ -281,7 +281,9 @@ def _order_reading(lines: list[TextLine]) -> list[TextLine]:
 # ---------------------------------------------------------------------------
 # Words
 # ---------------------------------------------------------------------------
-def group_words(line: TextLine, text_height: float) -> list[WordGroup]:
+def group_words(
+    line: TextLine, text_height: float, word_gap_ratio: float | None = None
+) -> list[WordGroup]:
     comps = sorted(line.components, key=lambda c: c.x)
     if not comps:
         return []
@@ -300,7 +302,10 @@ def group_words(line: TextLine, text_height: float) -> list[WordGroup]:
     gaps = []
     for left, right_c in zip(clusters, clusters[1:], strict=False):
         gaps.append(min(c.x for c in right_c) - max(c.x1 for c in left))
-    threshold = _word_gap_threshold(np.array(gaps, dtype=np.float64), text_height)
+    if word_gap_ratio is not None:
+        threshold = max(2.0, word_gap_ratio * text_height)
+    else:
+        threshold = _word_gap_threshold(np.array(gaps, dtype=np.float64), text_height)
     words: list[WordGroup] = [WordGroup(list(clusters[0]))]
     for gap, cluster in zip(gaps, clusters[1:], strict=False):
         if gap > threshold:
@@ -381,7 +386,10 @@ def _inside(comp: Component, box: list[int] | tuple[int, ...]) -> bool:
 
 
 def analyze_layout(
-    mask: np.ndarray, forced_lines: list[list[int]] | None = None
+    mask: np.ndarray,
+    forced_lines: list[list[int]] | None = None,
+    *,
+    word_gap_ratio: float | None = None,
 ) -> tuple[list[dict], np.ndarray, float]:
     """Detect lines and words on a cleaned ink mask.
 
@@ -412,7 +420,7 @@ def analyze_layout(
     out: list[dict] = []
     wid = 0
     for line in lines:
-        words = group_words(line, th)
+        words = group_words(line, th, word_gap_ratio)
         if not words:
             continue
         line_baseline = estimate_baseline(line)

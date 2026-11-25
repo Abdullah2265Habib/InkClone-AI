@@ -15,6 +15,7 @@ from app.core.security import safe_download_name
 from app.pdf_processing.ocr import get_ocr_engine
 from app.rendering.svg import render_sample_svg
 from app.schemas.api import (
+    AlphabetSampleUpdate,
     DocumentCreate,
     DocumentOut,
     JobOut,
@@ -27,7 +28,12 @@ from app.schemas.api import (
     SettingsOut,
     SettingsUpdate,
 )
-from app.services import document_service, profile_service, training_service
+from app.services import (
+    alphabet_service,
+    document_service,
+    profile_service,
+    training_service,
+)
 from app.services.serializers import (
     active_job_for,
     document_out,
@@ -95,6 +101,7 @@ def _profile_detail(ctx: AppContext, profile: dict[str, Any]) -> dict[str, Any]:
         {
             "coverage": profile.get("coverage"),
             "sample_groups": profile.get("sample_groups") or {},
+            "alphabet": alphabet_service.summary(ctx, profile["id"]),
             "documents": docs_payload,
             "active_job": job_out(active_job_for(ctx.store, profile_id=profile["id"])),
             "limits": limits_payload(ctx.settings),
@@ -200,6 +207,64 @@ def process_profile(
 def build_profile(profile_id: str, ctx: AppContext = Depends(_ctx)):
     job, profile = profile_service.start_build(ctx, profile_id)
     return {"job": job_out(job), "profile": profile_summary(profile)}
+
+
+# ---------------------------------------------------------------------------
+# Alphabet sheet: one verified glyph per letter and digit
+# ---------------------------------------------------------------------------
+@router.get("/profiles/{profile_id}/alphabet")
+def get_alphabet(profile_id: str, ctx: AppContext = Depends(_ctx)):
+    return alphabet_service.overview(ctx, profile_id)
+
+
+@router.post("/profiles/{profile_id}/alphabet", status_code=status.HTTP_201_CREATED)
+async def upload_alphabet_sheet(
+    profile_id: str,
+    file: UploadFile = File(...),
+    ctx: AppContext = Depends(_ctx),
+):
+    return await alphabet_service.upload_alphabet(ctx, profile_id, file)
+
+
+@router.patch("/profiles/{profile_id}/alphabet/samples/{sample_id}")
+def update_alphabet_sample(
+    profile_id: str,
+    sample_id: str,
+    payload: AlphabetSampleUpdate,
+    ctx: AppContext = Depends(_ctx),
+):
+    return alphabet_service.update_sample(
+        ctx,
+        profile_id,
+        sample_id,
+        char=payload.char,
+        confirmed=payload.confirmed,
+    )
+
+
+@router.delete("/profiles/{profile_id}/alphabet/samples/{sample_id}")
+def delete_alphabet_sample(
+    profile_id: str, sample_id: str, ctx: AppContext = Depends(_ctx)
+):
+    return alphabet_service.delete_sample(ctx, profile_id, sample_id)
+
+
+@router.get("/profiles/{profile_id}/alphabet/samples/{sample_id}/image")
+def alphabet_sample_image(
+    profile_id: str, sample_id: str, ctx: AppContext = Depends(_ctx)
+):
+    data = alphabet_service.sample_image(ctx, profile_id, sample_id)
+    return Response(content=data, media_type="image/png", headers=_IMAGE_CACHE)
+
+
+@router.post("/profiles/{profile_id}/alphabet/confirm")
+def confirm_alphabet_samples(profile_id: str, ctx: AppContext = Depends(_ctx)):
+    return alphabet_service.confirm_all(ctx, profile_id)
+
+
+@router.delete("/profiles/{profile_id}/alphabet")
+def delete_alphabet_sheet(profile_id: str, ctx: AppContext = Depends(_ctx)):
+    return alphabet_service.delete_sheet(ctx, profile_id)
 
 
 # ---------------------------------------------------------------------------

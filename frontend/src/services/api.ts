@@ -6,6 +6,8 @@
  */
 
 import type {
+  AlphabetOverview,
+  AlphabetSample,
   AppSettings,
   GeneratedDocument,
   Health,
@@ -164,6 +166,46 @@ export const api = {
 
   getModel: (profileId: string) =>
     request<ModelOverview>(`/api/profiles/${encodeURIComponent(profileId)}/model`),
+
+  getAlphabet: (profileId: string) =>
+    request<AlphabetOverview>(`/api/profiles/${encodeURIComponent(profileId)}/alphabet`),
+
+  uploadAlphabet: (profileId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return request<AlphabetOverview>(
+      `/api/profiles/${encodeURIComponent(profileId)}/alphabet`,
+      { method: "POST", body: form },
+    );
+  },
+
+  updateAlphabetSample: (
+    profileId: string,
+    sampleId: string,
+    payload: { char?: string; confirmed?: boolean },
+  ) =>
+    request<AlphabetSample>(
+      `/api/profiles/${encodeURIComponent(profileId)}/alphabet/samples/${encodeURIComponent(sampleId)}`,
+      { method: "PATCH", body: payload },
+    ),
+
+  deleteAlphabetSample: (profileId: string, sampleId: string) =>
+    request<AlphabetOverview>(
+      `/api/profiles/${encodeURIComponent(profileId)}/alphabet/samples/${encodeURIComponent(sampleId)}`,
+      { method: "DELETE" },
+    ),
+
+  confirmAlphabet: (profileId: string) =>
+    request<AlphabetOverview>(
+      `/api/profiles/${encodeURIComponent(profileId)}/alphabet/confirm`,
+      { method: "POST" },
+    ),
+
+  deleteAlphabet: (profileId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/profiles/${encodeURIComponent(profileId)}/alphabet`,
+      { method: "DELETE" },
+    ),
 
   getPredictions: (
     profileId: string,

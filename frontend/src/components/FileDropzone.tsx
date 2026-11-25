@@ -8,10 +8,16 @@ export function FileDropzone({
   onUpload,
   disabled = false,
   hint,
+  multiple = true,
+  title = "Drop scanned PDFs here",
+  subtitle = "or click to browse · one file per handwriting sample set",
 }: {
   onUpload: (files: File[]) => Promise<void>;
   disabled?: boolean;
   hint?: string;
+  multiple?: boolean;
+  title?: string;
+  subtitle?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -22,6 +28,9 @@ export function FileDropzone({
   const addFiles = (incoming: FileList | null) => {
     if (!incoming) return;
     const next = Array.from(incoming);
+    if (!multiple) {
+      next.splice(1);
+    }
     const rejected = next.filter(
       (file) => file.type !== PDF && !file.name.toLowerCase().endsWith(".pdf"),
     );
@@ -79,13 +88,13 @@ export function FileDropzone({
           ref={inputRef}
           type="file"
           accept="application/pdf,.pdf"
-          multiple
+          multiple={multiple}
           hidden
           onChange={(event) => addFiles(event.target.files)}
           disabled={disabled}
         />
-        <strong>Drop scanned PDFs here</strong>
-        <span>or click to browse · one file per handwriting sample set</span>
+        <strong>{title}</strong>
+        <span>{subtitle}</span>
         {hint && <span className="dropzone__hint">{hint}</span>}
       </div>
 

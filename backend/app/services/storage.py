@@ -148,6 +148,23 @@ class Storage:
     def bank_path(self, profile_id: str) -> Path:
         return self.profile_dir(profile_id) / "handwriting_bank.json"
 
+    # --- alphabet sheet ---------------------------------------------------
+    def alphabet_dir(self, profile_id: str) -> Path:
+        path = self.profile_dir(profile_id) / "alphabet"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def alphabet_source_path(self, profile_id: str) -> Path:
+        return self.alphabet_dir(profile_id) / "source.pdf"
+
+    def alphabet_crops_dir(self, profile_id: str) -> Path:
+        path = self.alphabet_dir(profile_id) / "crops"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def alphabet_crop_path(self, profile_id: str, sample_id: str) -> Path:
+        return self.alphabet_crops_dir(profile_id) / f"{self._safe_id(sample_id)}.png"
+
     def page_preview_path(self, profile_id: str, page_id: str) -> Path:
         return self.pages_dir(profile_id) / f"{self._safe_id(page_id)}_preview.jpg"
 

@@ -29,6 +29,13 @@ class PageUpdate(BaseModel):
     line_texts: dict[str, str] | None = None
 
 
+class AlphabetSampleUpdate(BaseModel):
+    """Correct or confirm one extracted alphabet glyph."""
+
+    char: str | None = Field(default=None, max_length=8)
+    confirmed: bool | None = None
+
+
 class DocumentSettings(BaseModel):
     page_size: str | None = Field(default=None, max_length=12)
     margin_mm: float | None = Field(default=None, ge=5, le=60)

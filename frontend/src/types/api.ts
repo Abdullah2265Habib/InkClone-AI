@@ -139,6 +139,8 @@ export interface ModelMetrics {
   synthetic_accuracy?: number;
   palace_script?: boolean;
   pseudo_labels_per_round?: number[];
+  alphabet_letters?: number;
+  alphabet_characters?: number;
   letters_seen?: Record<string, number>;
   fonts_used?: string[];
 }
@@ -302,9 +304,75 @@ export interface ReferenceDocument {
   pages: PageSummary[];
 }
 
+export interface AlphabetSample {
+  id: string;
+  char: string;
+  auto_char: string;
+  expected_char: string;
+  confirmed: boolean;
+  confidence: number;
+  reason: string;
+  group: string;
+  suspicious: boolean;
+  page_index: number;
+  line_index: number;
+  bbox: number[];
+  image_url: string;
+}
+
+export interface AlphabetLetter {
+  char: string;
+  sample: AlphabetSample | null;
+  duplicates: number;
+}
+
+export interface AlphabetGroup {
+  key: string;
+  label: string;
+  letters: AlphabetLetter[];
+}
+
+export type AlphabetStatus = "empty" | "review" | "ready";
+
+export interface AlphabetSource {
+  filename: string;
+  page_count: number;
+  size_bytes: number;
+  uploaded_at: string;
+}
+
+export interface AlphabetOverview {
+  status: AlphabetStatus;
+  expected: string;
+  source: AlphabetSource | null;
+  groups: AlphabetGroup[];
+  extras: AlphabetSample[];
+  missing: string[];
+  counts: {
+    detected: number;
+    confirmed: number;
+    confirmed_chars: number;
+    missing: number;
+    extras: number;
+    total: number;
+  };
+  used_line_groups: boolean;
+  updated_at: string | null;
+}
+
+export interface AlphabetSummary {
+  status: AlphabetStatus;
+  detected: number;
+  confirmed: number;
+  missing: number;
+  total: number;
+  has_source: boolean;
+}
+
 export interface ProfileDetail extends ProfileSummary {
   coverage: CoverageInfo | null;
   sample_groups: Record<string, SampleGroup>;
+  alphabet?: AlphabetSummary;
   documents: ReferenceDocument[];
   active_job: Job | null;
   disclosure: string | null;

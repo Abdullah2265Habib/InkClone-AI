@@ -34,6 +34,7 @@ import numpy as np
 import torch
 
 from app.core.logging import get_logger
+from app.ml.alphabet import RealLetter
 from app.ml.charset import CASE_AMBIGUOUS, CHARS, NUM_CLASSES
 from app.ml.ctc import char_boundaries, edit_distance, forced_align, greedy_decode
 from app.ml.dataset import RealWord
@@ -298,9 +299,16 @@ def train_personal_model(
     seed: int = 1234,
     progress: Progress | None = None,
     should_stop: Callable[[], bool] | None = None,
+    letters: list[RealLetter] | None = None,
 ) -> dict[str, Any]:
     """Train from scratch and write ``model.pt``, ``metrics.json`` and
-    ``predictions.json`` into ``out_dir``. Returns the metrics dict."""
+    ``predictions.json`` into ``out_dir``. Returns the metrics dict.
+
+    ``letters`` are verified single-character images from the alphabet sheet.
+    They are the writer's own glyphs with an exact label, so they receive a
+    high loss weight and are repeated in every training mix: whole-word
+    self-training cannot reliably supervise rare or short letters on its own.
+    """
     cfg = PRESETS.get(preset, PRESETS["balanced"])
     started = time.perf_counter()
     report = progress or (lambda _p, _s: None)
@@ -312,6 +320,12 @@ def train_personal_model(
     def check_stop() -> None:
         if should_stop and should_stop():
             raise TrainingCancelledError()
+
+    letter_samples = [
+        Sample(item.image, item.char, weight=max(1.0, float(item.weight)), source="verified")
+        for item in (letters or [])
+        if item.char and item.image is not None
+    ]
 
     # --- labels -----------------------------------------------------------
     verified = [w for w in words if w.label_source == "manual" and w.label]
@@ -338,11 +352,21 @@ def train_personal_model(
     verified_samples = [
         Sample(w.image, w.label, weight=3.0, source="verified") for w in train_verified
     ]
+    # Keep the writer's alphabet glyphs a stable share of each epoch instead of
+    # letting tens of thousands of synthetic words drown 62 real letters.
+    letter_repeats = (
+        max(3, min(24, len(synthetic) // (12 * len(letter_samples))))
+        if letter_samples
+        else 0
+    )
     stage_span = 0.40
-    report(0.10, "Learning letter shapes (synthetic pre-training)")
+    if letter_samples:
+        report(0.10, f"Learning your {len(letter_samples)} verified letters and digits")
+    else:
+        report(0.10, "Learning letter shapes (synthetic pre-training)")
     train_epochs(
         model,
-        synthetic + verified_samples * 3,
+        synthetic + verified_samples * 3 + letter_samples * letter_repeats,
         epochs=float(cfg["synth_epochs"]),
         lr=2e-3,
         seed=seed,
@@ -390,7 +414,7 @@ def train_personal_model(
             teacher_counts.append(teacher_used)
             check_stop()
             synth_slice = rng.sample(synthetic, min(len(synthetic), max(4000, len(pseudo))))
-            mix = pseudo + verified_samples * 3 + synth_slice
+            mix = pseudo + verified_samples * 3 + letter_samples * 3 + synth_slice
             train_epochs(
                 model,
                 mix,
@@ -491,6 +515,8 @@ def train_personal_model(
         "synthetic_accuracy_after_pretraining": synth_acc_pre,
         "synthetic_accuracy": synth_acc,
         "letters_seen": dict(sorted(char_hist.items())),
+        "alphabet_letters": len(letter_samples),
+        "alphabet_characters": len({s.label for s in letter_samples}),
         "fonts_used": [Path(f.path).name for f in fonts],
         "palace_script": has_palace_script(),
         "device": compute.describe(),

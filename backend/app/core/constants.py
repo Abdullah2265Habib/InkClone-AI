@@ -10,6 +10,7 @@ PROFILE_SCHEMA_VERSION = 1
 DOCUMENT_SCHEMA_VERSION = 1
 BANK_SCHEMA_VERSION = 1
 SETTINGS_SCHEMA_VERSION = 1
+ALPHABET_SCHEMA_VERSION = 1
 
 PROFILE_STATUSES = {"draft", "uploading", "processing", "review", "ready", "failed"}
 PROFILE_MODEL_STATUSES = {"untrained", "baseline", "trained", "insufficient", "unavailable"}
@@ -41,6 +42,19 @@ COVERAGE_CHARS = (
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     "0123456789"
     ".,;:!?'\"-()&/@"
+)
+
+# Alphabet sheet: one character per detected word, in this exact order. The
+# sheet is optional but gives every letter and digit direct supervision, which
+# self-training on whole words cannot guarantee.
+ALPHABET_LOWER = "abcdefghijklmnopqrstuvwxyz"
+ALPHABET_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+ALPHABET_DIGITS = "0123456789"
+ALPHABET_SEQUENCE = ALPHABET_LOWER + ALPHABET_UPPER + ALPHABET_DIGITS
+ALPHABET_GROUPS: tuple[tuple[str, str, str], ...] = (
+    ("lower", "Lowercase a–z", ALPHABET_LOWER),
+    ("upper", "Uppercase A–Z", ALPHABET_UPPER),
+    ("digits", "Digits 0–9", ALPHABET_DIGITS),
 )
 
 DISCLOSURE_TEXT = (

@@ -145,12 +145,17 @@ def _needs_processing(ctx: AppContext, profile_id: str, document: dict[str, Any]
 def start_training(
     ctx: AppContext, profile_id: str, *, preset: str | None = None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    from app.services import alphabet_service
+
     profile = ctx.store.get_profile(profile_id)
     if _has_active_job(ctx, profile_id):
         raise ConflictError("A job is already running for this profile.")
     documents = ctx.store.list_reference_documents(profile_id)
-    if not documents:
-        raise ValidationError("Add at least one handwritten PDF before training.")
+    if not documents and not alphabet_service.has_confirmed(ctx, profile_id):
+        raise ValidationError(
+            "Add at least one handwritten PDF, or upload a confirmed alphabet sheet, "
+            "before training."
+        )
     preset = preset or ctx.settings.training_preset
     if preset not in {"fast", "balanced", "best"}:
         raise ValidationError("Training preset must be fast, balanced or best.")
@@ -215,7 +220,7 @@ def run_teacher(ctx: AppContext, pages: list[dict[str, Any]], progress) -> int:
     from app.pdf_processing.ocr import TrOcrEngine
 
     budget = int(ctx.settings.teacher_lines_budget)
-    if budget <= 0:
+    if budget <= 0 or not pages:
         return 0
     engine = TrOcrEngine(ctx.settings)
     if not engine._imports_ok:
@@ -243,6 +248,7 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
         publish_version,
         train_personal_model,
     )
+    from app.services import alphabet_service
 
     # 1) Analyze new or outdated PDFs (cached afterwards; the model itself is
     #    always trained from scratch).
@@ -257,10 +263,11 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
         pages,
         progress=lambda f: progress(0.12 + 0.03 * f, "Collecting word images"),
     )
-    if len(words) < 20:
+    letters = alphabet_service.letter_samples(ctx, profile_id)
+    if len(words) < 20 and not letters:
         raise ProcessingError(
             "Too little handwriting was detected to train a model. Add more pages with "
-            "clear dark ink on plain paper."
+            "clear dark ink on plain paper, or upload an alphabet sheet."
         )
 
     models_dir = ctx.storage.models_dir(profile_id)
@@ -269,6 +276,7 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
     try:
         metrics = train_personal_model(
             words=words,
+            letters=letters,
             out_dir=new_dir,
             preset=preset,
             min_pseudo_confidence=ctx.settings.min_pseudo_label_confidence,
@@ -282,7 +290,9 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
         shutil.rmtree(new_dir, ignore_errors=True)
         raise
 
-    # 2) Rebuild the glyph bank from the new model's readings.
+    # 2) Rebuild the glyph bank from the new model's readings, then add the
+    #    alphabet glyphs. They are verified by the writer, so they fill letters
+    #    that no confidently-read word happened to contain.
     progress(0.94, "Extracting your letters for handwriting generation")
     predictions = json.loads((new_dir / "predictions.json").read_text(encoding="utf-8"))
     profile = ctx.store.get_profile(profile_id)
@@ -295,6 +305,15 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
         model_version=new_dir.name,
         progress=lambda f: progress(0.94 + 0.04 * f, "Extracting your letters"),
     )
+    letter_chars, letter_style = alphabet_service.letter_bank(ctx, profile_id)
+    if letter_chars:
+        bank, metadata = alphabet_service.merge_letters_into_bank(
+            bank,
+            metadata,
+            letter_chars,
+            letter_style,
+            max_samples_per_char=ctx.settings.max_samples_per_char,
+        )
     ctx.store.write_bank(profile_id, bank)
     apply_model_drafts(ctx, profile_id, predictions)
 
@@ -329,6 +348,7 @@ def _train_job(ctx: AppContext, profile_id: str, preset: str, progress) -> dict[
         "char_sample_count": metadata["char_sample_count"],
         "word_sample_count": metadata["word_sample_count"],
         "coverage_percent": metadata["coverage_percent"],
+        "alphabet_samples": metadata.get("alphabet_samples", 0),
         "seconds": metrics["trained_seconds"],
     }
 
@@ -384,6 +404,8 @@ def _metrics_summary(metrics: dict[str, Any]) -> dict[str, Any]:
         "synthetic_accuracy",
         "palace_script",
         "pseudo_labels_per_round",
+        "alphabet_letters",
+        "alphabet_characters",
     ]
     return {key: metrics.get(key) for key in keys}
 
