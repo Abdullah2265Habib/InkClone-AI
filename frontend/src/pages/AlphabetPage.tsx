@@ -15,14 +15,20 @@ import {
 import { useAsync } from "../hooks/useJob";
 import { api, ApiError } from "../services/api";
 import { formatDate } from "../services/format";
-import type { AlphabetSample, Job } from "../types/api";
+import type { AlphabetLetter, AlphabetSample, Job } from "../types/api";
 
-const EXPECTED = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-const ROWS: Array<{ label: string; chars: string }> = [
-  { label: "Row 1 — lowercase", chars: EXPECTED.slice(0, 26) },
-  { label: "Row 2 — uppercase", chars: EXPECTED.slice(26, 52) },
-  { label: "Row 3 — digits", chars: EXPECTED.slice(52) },
+const GUIDE: Array<{ label: string; chars: string }> = [
+  { label: "Lowercase", chars: "abcdefghijklmnopqrstuvwxyz" },
+  { label: "Uppercase", chars: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" },
+  { label: "Digits", chars: "0123456789" },
+  { label: "Special characters", chars: ".,;:!?'\"-()&/@+%=*<>[]#$_" },
 ];
+const GUIDE_TOTAL = GUIDE.reduce((sum, group) => sum + group.chars.length, 0);
+
+type RowAction =
+  | { kind: "relabel"; row: number; char: string; shift: boolean }
+  | { kind: "confirm"; row: number; confirmed: boolean }
+  | { kind: "delete"; row: number; shift: boolean };
 
 export function AlphabetPage() {
   const { profileId = "" } = useParams();
@@ -64,11 +70,16 @@ export function AlphabetPage() {
     if (!file) return;
     const result = await api.uploadAlphabet(profileId, file);
     reload();
-    setNotice(
-      result.counts.detected === result.counts.total
-        ? `Found all ${result.counts.total} characters. Check the glyphs below, then retrain.`
-        : `Found ${result.counts.detected} of ${result.counts.total} characters. Review the ones marked for checking, fix any swapped glyph, then retrain.`,
-    );
+    const { counts } = result;
+    if (result.layout === "rows" && counts.rows !== counts.expected_rows && counts.rows !== 62) {
+      setNotice(
+        `Found ${counts.rows} rows, but the sheet has ${counts.expected_rows} characters, so the rows are labelled in order and need checking. Find the first row whose pictures do not match its character and use “This row is…”.`,
+      );
+    } else {
+      setNotice(
+        `Found ${counts.samples} samples of ${counts.detected} characters. Check the pictures below, then retrain.`,
+      );
+    }
   };
 
   const onJobFinished = (job: Job) => {
@@ -76,7 +87,7 @@ export function AlphabetPage() {
     if (job.status === "succeeded") {
       setJobId(null);
       setNotice(
-        "Model trained. Your verified letters are now used both to read words and to draw new handwriting.",
+        "Model trained. It learned your letters first, then words built from them, then your pages.",
       );
     }
   };
@@ -101,7 +112,13 @@ export function AlphabetPage() {
 
   const confirmedChars = data.counts.confirmed_chars;
   const canTrain = confirmedChars > 0 && jobId === null;
-  const allConfirmed = confirmedChars === data.counts.total;
+  const unconfirmed = data.counts.samples - data.counts.confirmed;
+  const rowsLayout = data.layout === "rows";
+  const rowMismatch =
+    rowsLayout &&
+    data.counts.rows > 0 &&
+    data.counts.rows !== data.counts.expected_rows &&
+    data.counts.rows !== 62;
 
   const saveChar = async (sample: AlphabetSample, value: string) => {
     await run(`sample:${sample.id}`, async () => {
@@ -126,6 +143,32 @@ export function AlphabetPage() {
     });
   };
 
+  const rowAction = async (action: RowAction) => {
+    await run(`row:${action.row}`, async () => {
+      if (action.kind === "relabel") {
+        await api.updateAlphabetRow(profileId, action.row, {
+          char: action.char,
+          shift_following: action.shift,
+        });
+        setNotice(
+          action.shift
+            ? `Row ${action.row + 1} is now “${action.char}” and the rows below follow the sheet order. Check them, then confirm.`
+            : `Row ${action.row + 1} is now “${action.char}”.`,
+        );
+      } else if (action.kind === "confirm") {
+        await api.updateAlphabetRow(profileId, action.row, { confirmed: action.confirmed });
+      } else {
+        await api.deleteAlphabetRow(profileId, action.row, action.shift);
+        setNotice(
+          action.shift
+            ? `Row ${action.row + 1} deleted; the rows below moved up one character.`
+            : `Row ${action.row + 1} deleted.`,
+        );
+      }
+      reload();
+    });
+  };
+
   const train = async () => {
     await run("train", async () => {
       const response = await api.trainProfile(profileId);
@@ -133,6 +176,21 @@ export function AlphabetPage() {
       profile.reload();
     });
   };
+
+  const cardProps = (letterChar: string, sample: AlphabetSample | null) => ({
+    busy: busy === `sample:${sample?.id ?? letterChar}`,
+    editing: editingId === sample?.id,
+    draft,
+    onDraft: setDraft,
+    onEdit: (item: AlphabetSample) => {
+      setEditingId(item.id);
+      setDraft(item.char);
+    },
+    onCancelEdit: () => setEditingId(null),
+    onSave: (item: AlphabetSample, value: string) => void saveChar(item, value),
+    onConfirm: (item: AlphabetSample, value: boolean) => void confirmSample(item, value),
+    onDelete: (item: AlphabetSample) => void deleteSample(item),
+  });
 
   return (
     <div className="page">
@@ -142,13 +200,14 @@ export function AlphabetPage() {
 
       <PageHeader
         eyebrow="Alphabet sheet"
-        title="Teach the profile every letter and digit"
+        title="Teach the profile every character first"
         description={
           <>
             <StatusBadge status={data.status === "empty" ? "draft" : data.status} />
             <span className="muted">
               {" "}
               {confirmedChars} of {data.counts.total} characters verified
+              {data.counts.confirmed ? ` · ${data.counts.confirmed} samples` : ""}
               {data.source ? ` · ${data.source.filename}` : ""}
             </span>
           </>
@@ -188,18 +247,21 @@ export function AlphabetPage() {
           <div>
             <h2 id="guide-heading">How to write the sheet</h2>
             <p className="muted">
-              Write each character as a <strong>separate word</strong>, in exactly this order, on
-              plain paper. Keep clear spaces between characters — the profile labels glyphs by
-              their position, so order matters.
+              Write <strong>one row per character</strong>, in exactly this order, with about{" "}
+              <strong>{data.samples_per_char} samples</strong> of that character in its row. That
+              is {GUIDE_TOTAL} rows, usually 5–7 pages. The model learns each character from
+              your own strokes before it reads your words.
             </p>
           </div>
         </div>
         <ol className="alphabet-guide">
-          {ROWS.map((row) => (
-            <li key={row.label}>
-              <span className="alphabet-guide__label">{row.label}</span>
-              <span className="alphabet-guide__chars" aria-label={row.chars.split("").join(" ")}>
-                {row.chars.split("").map((char) => (
+          {GUIDE.map((group) => (
+            <li key={group.label}>
+              <span className="alphabet-guide__label">
+                {group.label} · {group.chars.length} rows
+              </span>
+              <span className="alphabet-guide__chars" aria-label={group.chars.split("").join(" ")}>
+                {group.chars.split("").map((char) => (
                   <span key={char} className="alphabet-guide__char">
                     {char}
                   </span>
@@ -208,16 +270,34 @@ export function AlphabetPage() {
             </li>
           ))}
         </ol>
+        <div className="alphabet-example" aria-hidden="true">
+          <span>a a a a a a a a a a</span>
+          <span>b b b b b b b b b b</span>
+          <span>c c c c c c c c c c</span>
+          <span className="muted">…</span>
+        </div>
         <ul className="alphabet-tips muted">
-          <li>Use dark ink on unlined or lightly lined paper; scan or export a PDF.</li>
-          <li>Do not join the characters and do not add headings or decorations.</li>
           <li>
-            You can use three rows (one per line above) or one row of 62 characters. Three rows is
-            more reliable because a missed letter cannot shift the other rows.
+            Leave a <strong>blank line between rows</strong> and a letter-sized space between
+            samples. Do not join them.
           </li>
           <li>
-            Glyphs whose count matches a row are confirmed automatically; anything ambiguous is
-            marked <em>check</em> and is not used until you confirm it.
+            Write naturally — vary the samples a little, the way the letter really looks in your
+            words. Small marks like <code>.</code> <code>,</code> <code>-</code> get their own row
+            too.
+          </li>
+          <li>
+            Use dark ink on plain or lightly ruled paper. Continue on the next page when one is
+            full and keep the pages in order in one PDF. No headings or row labels.
+          </li>
+          <li>
+            Short of time? Stop after the digits ({GUIDE_TOTAL - GUIDE[3].chars.length} rows);
+            special characters are then learned from fonts only.
+          </li>
+          <li>
+            When the row count matches, every row is confirmed automatically. If a row was missed
+            or split, all rows are marked <em>check</em> and one “This row is…” fix realigns the
+            rest.
           </li>
         </ul>
       </section>
@@ -229,7 +309,7 @@ export function AlphabetPage() {
               {data.source ? "Replace the sheet" : "Upload the completed sheet"}
             </h2>
             <p className="muted">
-              One PDF. Uploading replaces the previous alphabet sheet and its glyphs.
+              One PDF (all pages). Uploading replaces the previous alphabet sheet and its glyphs.
             </p>
           </div>
           {data.source && (
@@ -248,14 +328,15 @@ export function AlphabetPage() {
           disabled={busy !== null || jobId !== null}
           multiple={false}
           title="Drop the alphabet-sheet PDF here"
-          subtitle="or click to browse · a single PDF with a–z, A–Z, 0–9"
+          subtitle="or click to browse · one row per character, about 10 samples each"
           hint={`Up to ${profile.data?.limits.max_upload_mb ?? 25} MB`}
         />
         {data.source && (
           <p className="muted alphabet-source">
             {data.source.page_count} page{data.source.page_count === 1 ? "" : "s"} · uploaded{" "}
-            {formatDate(data.source.uploaded_at)} · {data.counts.extras} unassigned glyph
-            {data.counts.extras === 1 ? "" : "s"}
+            {formatDate(data.source.uploaded_at)}
+            {rowsLayout ? ` · ${data.counts.rows} rows` : " · one-sample sheet"} ·{" "}
+            {data.counts.extras} unassigned glyph{data.counts.extras === 1 ? "" : "s"}
           </p>
         )}
       </section>
@@ -264,41 +345,59 @@ export function AlphabetPage() {
         <>
           <div className="stats-grid">
             <StatCard
-              label="Detected"
+              label="Characters"
               value={`${data.counts.detected} / ${data.counts.total}`}
-              hint="Characters matched to the known sequence"
+              hint="Characters with at least one sample"
             />
             <StatCard
               label="Verified"
               value={confirmedChars}
-              hint="Used for training and handwriting generation"
+              hint="Characters used for training and handwriting generation"
             />
             <StatCard
-              label="Missing"
-              value={data.counts.missing}
-              hint="No glyph was found for these characters"
+              label="Samples"
+              value={`${data.counts.confirmed} / ${data.counts.samples}`}
+              hint="Verified samples out of all labelled samples"
             />
-            <StatCard
-              label="Unassigned"
-              value={data.counts.extras}
-              hint="Extra marks or duplicates you can relabel or delete"
-            />
+            {rowsLayout ? (
+              <StatCard
+                label="Rows"
+                value={`${data.counts.rows} / ${data.counts.expected_rows}`}
+                hint="Rows detected on the sheet / characters expected"
+              />
+            ) : (
+              <StatCard
+                label="Unassigned"
+                value={data.counts.extras}
+                hint="Extra marks or duplicates you can relabel or delete"
+              />
+            )}
           </div>
+
+          {rowMismatch && (
+            <Notice tone="warning" title="Row count does not match">
+              {data.counts.rows} rows were found for {data.counts.expected_rows} characters, so a
+              row was probably missed, split in two, or a stray mark became a row. Scroll down to
+              the first character whose pictures show a different character, and use “This row
+              is…” with “shift the rows below” (or delete a stray row). Then confirm.
+            </Notice>
+          )}
 
           <section className="panel" aria-labelledby="review-heading">
             <div className="panel__head">
               <div>
                 <h2 id="review-heading">Check the glyphs</h2>
                 <p className="muted">
-                  Each image is cut from your sheet. If a character landed in the wrong place, type
-                  the character it really is. Only confirmed glyphs are used.
+                  Each picture is cut from your sheet. Only verified samples are used. Fix a whole
+                  row when it landed on the wrong character, or a single picture when one sample
+                  is wrong.
                 </p>
               </div>
               <div className="toolbar">
                 <button
                   type="button"
                   className="button button--ghost button--small"
-                  disabled={busy !== null || allConfirmed}
+                  disabled={busy !== null || unconfirmed <= 0}
                   onClick={() =>
                     void run("confirm-all", async () => {
                       await api.confirmAlphabet(profileId);
@@ -321,28 +420,44 @@ export function AlphabetPage() {
             {data.groups.map((group) => (
               <div key={group.key} className="alphabet-group">
                 <h3>{group.label}</h3>
-                <div className="letter-grid">
-                  {group.letters.map((letter) => (
-                    <AlphabetCard
-                      key={letter.char}
-                      letter={letter.char}
-                      sample={letter.sample}
-                      duplicates={letter.duplicates}
-                      busy={busy === `sample:${letter.sample?.id ?? letter.char}`}
-                      editing={editingId === letter.sample?.id}
-                      draft={draft}
-                      onDraft={setDraft}
-                      onEdit={(sample) => {
-                        setEditingId(sample.id);
-                        setDraft(sample.char);
-                      }}
-                      onCancelEdit={() => setEditingId(null)}
-                      onSave={(sample, value) => void saveChar(sample, value)}
-                      onConfirm={(sample, value) => void confirmSample(sample, value)}
-                      onDelete={(sample) => void deleteSample(sample)}
-                    />
-                  ))}
-                </div>
+                {rowsLayout ? (
+                  <div className="alphabet-rows">
+                    {group.letters.map((letter) => (
+                      <AlphabetRowCard
+                        key={letter.char}
+                        letter={letter}
+                        target={data.samples_per_char}
+                        busyRow={busy?.startsWith("row:") ? Number(busy.slice(4)) : null}
+                        disabled={busy !== null || jobId !== null}
+                        onRowAction={(action) => void rowAction(action)}
+                        shiftByDefault={rowMismatch}
+                        editingId={editingId}
+                        busySample={busy?.startsWith("sample:") ? busy.slice(7) : null}
+                        draft={draft}
+                        onDraft={setDraft}
+                        onEdit={(item) => {
+                          setEditingId(item.id);
+                          setDraft(item.char);
+                        }}
+                        onCancelEdit={() => setEditingId(null)}
+                        onSave={(item, value) => void saveChar(item, value)}
+                        onDelete={(item) => void deleteSample(item)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="letter-grid">
+                    {group.letters.map((letter) => (
+                      <AlphabetCard
+                        key={letter.char}
+                        letter={letter.char}
+                        sample={letter.sample}
+                        duplicates={letter.duplicates}
+                        {...cardProps(letter.char, letter.sample)}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
 
@@ -350,8 +465,8 @@ export function AlphabetPage() {
               <div className="alphabet-group">
                 <h3>Unassigned glyphs</h3>
                 <p className="muted">
-                  These detections did not fit the sequence. Relabel one with a missing character,
-                  or delete it and rescan the sheet.
+                  These detections did not fit the sequence. Relabel one with its character, or
+                  delete it.
                 </p>
                 <div className="letter-grid">
                   {data.extras.map((sample) => (
@@ -361,18 +476,7 @@ export function AlphabetPage() {
                       sample={sample}
                       duplicates={0}
                       extra
-                      busy={busy === `sample:${sample.id}`}
-                      editing={editingId === sample.id}
-                      draft={draft}
-                      onDraft={setDraft}
-                      onEdit={(item) => {
-                        setEditingId(item.id);
-                        setDraft(item.char);
-                      }}
-                      onCancelEdit={() => setEditingId(null)}
-                      onSave={(item, value) => void saveChar(item, value)}
-                      onConfirm={(item, value) => void confirmSample(item, value)}
-                      onDelete={(item) => void deleteSample(item)}
+                      {...cardProps(sample.id, sample)}
                     />
                   ))}
                 </div>
@@ -381,14 +485,14 @@ export function AlphabetPage() {
           </section>
 
           <section className="panel panel--quiet" aria-labelledby="why-heading">
-            <h2 id="why-heading">Why this improves word recognition</h2>
+            <h2 id="why-heading">How the model uses these samples</h2>
             <p className="muted">
-              Normal training only learns from whole words the model could already read or that you
-              checked. Rare letters, capitals and digits can stay unsupervised. A verified alphabet
-              sheet gives every character an exact label and your real strokes, so the recognizer
-              learns them at high weight instead of guessing. Confidence is never invented: the
-              model still self-trains on your pages, and anything ambiguous on the sheet waits for
-              your confirmation.
+              Training starts with your letters: each verified sample is learned on its own, and
+              thousands of practice words are built from your samples at their real size and
+              height on the line, so the model learns that a small round mark is “o” while a tall
+              one is “O”, or that “,” hangs below the line while “'” sits at the top. Only then
+              does it read your pages, so whole words are recognized from letters it already
+              knows. Ten samples per character show it how your letters vary.
             </p>
           </section>
         </>
@@ -412,6 +516,275 @@ export function AlphabetPage() {
         }}
       />
     </div>
+  );
+}
+
+function AlphabetRowCard({
+  letter,
+  target,
+  busyRow,
+  busySample,
+  disabled,
+  editingId,
+  draft,
+  onDraft,
+  onEdit,
+  onCancelEdit,
+  onSave,
+  onDelete,
+  onRowAction,
+  shiftByDefault,
+}: {
+  letter: AlphabetLetter;
+  target: number;
+  busyRow: number | null;
+  busySample: string | null;
+  disabled: boolean;
+  editingId: string | null;
+  draft: string;
+  onDraft: (value: string) => void;
+  onEdit: (sample: AlphabetSample) => void;
+  onCancelEdit: () => void;
+  onSave: (sample: AlphabetSample, value: string) => void;
+  onDelete: (sample: AlphabetSample) => void;
+  onRowAction: (action: RowAction) => void;
+  shiftByDefault: boolean;
+}) {
+  const [relabelRow, setRelabelRow] = useState<number | null>(null);
+  const [deleteRow, setDeleteRow] = useState<number | null>(null);
+  const [rowDraft, setRowDraft] = useState("");
+  const [shift, setShift] = useState(true);
+
+  const status =
+    letter.count === 0
+      ? "missing"
+      : letter.confirmed === letter.count
+        ? "ready"
+        : letter.confirmed > 0
+          ? "partial"
+          : "review";
+  const editing = letter.samples.find((sample) => sample.id === editingId) ?? null;
+  const display = letter.char === " " ? "␣" : letter.char;
+
+  return (
+    <article className={`alphabet-row alphabet-row--${status}`}>
+      <div className="alphabet-row__head">
+        <span className="alphabet-row__char" title={`Character ${display}`}>
+          {display}
+        </span>
+        <StatusBadge
+          status={status}
+          tone={status === "ready" ? "ok" : status === "missing" ? "neutral" : "warn"}
+          label={
+            status === "missing"
+              ? "Missing"
+              : `${letter.confirmed}/${letter.count} verified`
+          }
+        />
+        {letter.count > 0 && letter.count < Math.ceil(target / 2) && (
+          <span className="alphabet-row__hint">few samples</span>
+        )}
+      </div>
+
+      {letter.count === 0 ? (
+        <p className="alphabet-row__empty muted">
+          No row is labelled “{display}”. If its row was shifted, fix the row above with “This row
+          is…”.
+        </p>
+      ) : (
+        <ul className="alphabet-row__samples" aria-label={`Samples of ${display}`}>
+          {letter.samples.map((sample) => (
+            <li
+              key={sample.id}
+              className={[
+                "alphabet-thumb",
+                sample.confirmed ? "alphabet-thumb--ok" : "alphabet-thumb--check",
+                sample.suspicious ? "alphabet-thumb--odd" : "",
+              ].join(" ")}
+            >
+              <button
+                type="button"
+                className="alphabet-thumb__image"
+                disabled={disabled}
+                title={
+                  sample.suspicious
+                    ? "Odd shape (maybe two samples joined) · click to relabel"
+                    : "Click to relabel this sample"
+                }
+                onClick={() => onEdit(sample)}
+              >
+                <img src={sample.image_url} alt={`Sample of ${display}`} loading="lazy" />
+              </button>
+              <button
+                type="button"
+                className="alphabet-thumb__remove"
+                disabled={disabled || busySample === sample.id}
+                aria-label={`Delete this sample of ${display}`}
+                onClick={() => onDelete(sample)}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {editing && (
+        <form
+          className="alphabet-row__form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (draft.trim()) onSave(editing, draft.trim());
+          }}
+        >
+          <span className="muted">This one sample is</span>
+          <input
+            value={draft}
+            maxLength={1}
+            autoFocus
+            aria-label="Correct character for this sample"
+            onChange={(event) => onDraft(event.target.value)}
+          />
+          <button
+            type="submit"
+            className="button button--primary button--small"
+            disabled={disabled || !draft.trim()}
+          >
+            Save
+          </button>
+          <button type="button" className="button button--ghost button--small" onClick={onCancelEdit}>
+            Cancel
+          </button>
+        </form>
+      )}
+
+      {letter.rows.map((row) => {
+        const rowBusy = busyRow === row;
+        const rowSamples = letter.samples.filter((sample) => sample.row_index === row);
+        const rowConfirmed = rowSamples.length > 0 && rowSamples.every((s) => s.confirmed);
+        return (
+          <div key={row} className="alphabet-row__actions">
+            <span className="alphabet-row__label">
+              Row {row + 1}
+              {rowSamples.length ? ` · page ${rowSamples[0].page_index + 1}` : ""}
+            </span>
+            {relabelRow === row ? (
+              <form
+                className="alphabet-row__form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const value = rowDraft.trim();
+                  if (!value) return;
+                  onRowAction({ kind: "relabel", row, char: value, shift });
+                  setRelabelRow(null);
+                }}
+              >
+                <span className="muted">This row is</span>
+                <input
+                  value={rowDraft}
+                  maxLength={1}
+                  autoFocus
+                  aria-label={`Character written in row ${row + 1}`}
+                  onChange={(event) => setRowDraft(event.target.value)}
+                />
+                <label className="alphabet-row__check">
+                  <input
+                    type="checkbox"
+                    checked={shift}
+                    onChange={(event) => setShift(event.target.checked)}
+                  />
+                  shift the rows below to follow
+                </label>
+                <button
+                  type="submit"
+                  className="button button--primary button--small"
+                  disabled={disabled || !rowDraft.trim()}
+                >
+                  Apply
+                </button>
+                <button
+                  type="button"
+                  className="button button--ghost button--small"
+                  onClick={() => setRelabelRow(null)}
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : deleteRow === row ? (
+              <form
+                className="alphabet-row__form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  onRowAction({ kind: "delete", row, shift });
+                  setDeleteRow(null);
+                }}
+              >
+                <span className="muted">Delete all {rowSamples.length} samples of this row?</span>
+                <label className="alphabet-row__check">
+                  <input
+                    type="checkbox"
+                    checked={shift}
+                    onChange={(event) => setShift(event.target.checked)}
+                  />
+                  move the rows below up one character
+                </label>
+                <button
+                  type="submit"
+                  className="button button--danger button--small"
+                  disabled={disabled}
+                >
+                  Delete row
+                </button>
+                <button
+                  type="button"
+                  className="button button--ghost button--small"
+                  onClick={() => setDeleteRow(null)}
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div className="toolbar">
+                <button
+                  type="button"
+                  className="button button--ghost button--small"
+                  disabled={disabled || rowBusy}
+                  onClick={() => onRowAction({ kind: "confirm", row, confirmed: !rowConfirmed })}
+                >
+                  {rowConfirmed ? "Unverify row" : "✓ Verify row"}
+                </button>
+                <button
+                  type="button"
+                  className="button button--ghost button--small"
+                  disabled={disabled || rowBusy}
+                  onClick={() => {
+                    setRelabelRow(row);
+                    setDeleteRow(null);
+                    setRowDraft("");
+                    setShift(true);
+                  }}
+                >
+                  This row is…
+                </button>
+                <button
+                  type="button"
+                  className="button button--danger-ghost button--small"
+                  disabled={disabled || rowBusy}
+                  title="Delete this row (a stray mark, or one row split in two)"
+                  onClick={() => {
+                    setDeleteRow(row);
+                    setRelabelRow(null);
+                    setShift(shiftByDefault);
+                  }}
+                >
+                  Delete row
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </article>
   );
 }
 

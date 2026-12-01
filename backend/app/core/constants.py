@@ -10,7 +10,7 @@ PROFILE_SCHEMA_VERSION = 1
 DOCUMENT_SCHEMA_VERSION = 1
 BANK_SCHEMA_VERSION = 1
 SETTINGS_SCHEMA_VERSION = 1
-ALPHABET_SCHEMA_VERSION = 1
+ALPHABET_SCHEMA_VERSION = 2
 
 PROFILE_STATUSES = {"draft", "uploading", "processing", "review", "ready", "failed"}
 PROFILE_MODEL_STATUSES = {"untrained", "baseline", "trained", "insufficient", "unavailable"}
@@ -44,18 +44,28 @@ COVERAGE_CHARS = (
     ".,;:!?'\"-()&/@"
 )
 
-# Alphabet sheet: one character per detected word, in this exact order. The
-# sheet is optional but gives every letter and digit direct supervision, which
-# self-training on whole words cannot guarantee.
+# Alphabet sheet. The current layout is one row per character, in this exact
+# order, each row holding several samples of that character (ALPHABET_SAMPLES_
+# PER_CHAR is the recommended count). The sheet is optional but gives every
+# character direct supervision in the writer's own hand, which self-training on
+# whole words cannot guarantee.
 ALPHABET_LOWER = "abcdefghijklmnopqrstuvwxyz"
 ALPHABET_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ALPHABET_DIGITS = "0123456789"
-ALPHABET_SEQUENCE = ALPHABET_LOWER + ALPHABET_UPPER + ALPHABET_DIGITS
+# Every symbol of the recognizer's charset (app.ml.charset.CHARS).
+ALPHABET_PUNCT = ".,;:!?'\"-()&/@+%=*<>[]#$_"
+ALPHABET_SEQUENCE = ALPHABET_LOWER + ALPHABET_UPPER + ALPHABET_DIGITS + ALPHABET_PUNCT
 ALPHABET_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("lower", "Lowercase a–z", ALPHABET_LOWER),
     ("upper", "Uppercase A–Z", ALPHABET_UPPER),
     ("digits", "Digits 0–9", ALPHABET_DIGITS),
+    ("punct", "Special characters", ALPHABET_PUNCT),
 )
+ALPHABET_SAMPLES_PER_CHAR = 10
+# The first sheet layout: one sample per character, a–z A–Z 0–9 as separate
+# words (usually in three rows). Still recognised on upload.
+ALPHABET_LEGACY_SEQUENCE = ALPHABET_LOWER + ALPHABET_UPPER + ALPHABET_DIGITS
+ALPHABET_LEGACY_GROUPS = ALPHABET_GROUPS[:3]
 
 DISCLOSURE_TEXT = (
     "InkClone recreates a writing style from samples you provide. Use generated "

@@ -1,7 +1,14 @@
 """Map the glyphs on an alphabet sheet to the known character sequence.
 
-The sheet contains one character per detected "word", in the order
-``a…z A…Z 0…9``. Word segmentation is usually exact, but a skipped character or
+Two sheet layouts exist:
+
+* **Rows** (current): one row per character in the order of
+  ``ALPHABET_SEQUENCE``, each row holding several samples of that character.
+  :func:`assign_rows` maps rows to characters.
+* **Legacy**: one character per detected "word", in the order
+  ``a…z A…Z 0…9``, handled by :func:`align_glyphs` below.
+
+For the legacy layout: Word segmentation is usually exact, but a skipped character or
 a stray mark would shift every later label if glyphs were assigned by index
 alone. This module therefore aligns glyphs to the expected sequence while
 allowing a character to be missing (no glyph) or a glyph to be extra (no
@@ -19,7 +26,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from app.core.constants import ALPHABET_GROUPS, ALPHABET_SEQUENCE
+from app.core.constants import (
+    ALPHABET_GROUPS,
+    ALPHABET_LEGACY_GROUPS,
+    ALPHABET_LEGACY_SEQUENCE,
+    ALPHABET_SEQUENCE,
+)
 
 
 @dataclass(frozen=True)
@@ -63,6 +75,9 @@ class RealLetter:
     char: str
     image: np.ndarray  # uint8 [40, W], ink bright
     weight: float = 6.0
+    # The glyph at its original scan size (ink=255, tight crop). Needed to
+    # compose words from the writer's letters at their true relative size.
+    ink: np.ndarray | None = None
 
 
 _CHAR_GROUP = {
@@ -185,7 +200,7 @@ def _align_block(
 
 def align_glyphs(
     glyphs: list[GlyphCandidate],
-    expected: str = ALPHABET_SEQUENCE,
+    expected: str = ALPHABET_LEGACY_SEQUENCE,
 ) -> AlphabetAlignment:
     """Assign detected glyph indices to ``expected`` characters in order."""
     if not glyphs:
@@ -217,12 +232,12 @@ def align_glyphs(
             used_line_groups=False,
         )
 
-    group_sizes = [len(chars) for _key, _label, chars in ALPHABET_GROUPS]
+    group_sizes = [len(chars) for _key, _label, chars in ALPHABET_LEGACY_GROUPS]
     blocks = _split_blocks(_runs(glyphs), group_sizes)
     if blocks is not None:
         assignments: list[GlyphAssignment] = []
         extras: list[int] = []
-        for block, (group_key, _label, chars) in zip(blocks, ALPHABET_GROUPS, strict=False):
+        for block, (group_key, _label, chars) in zip(blocks, ALPHABET_LEGACY_GROUPS, strict=False):
             block_assignments, block_extras = _align_block(block, chars, group_key)
             assignments.extend(block_assignments)
             extras.extend(block_extras)
@@ -271,3 +286,73 @@ def _split_blocks(
     if best is None:
         return None
     return [[glyph for run in block for glyph in run] for block in best[1]]
+
+
+# ---------------------------------------------------------------------------
+# Row layout: one character per row
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class RowAssignment:
+    row_index: int
+    char: str  # "" when the row is beyond the expected sequence
+    confidence: float
+    reason: str  # exact | prefix | order | extra
+    group: str
+
+
+def char_group(char: str) -> str:
+    return _CHAR_GROUP.get(char, "extra")
+
+
+def assign_rows(row_count: int, expected: str = ALPHABET_SEQUENCE) -> list[RowAssignment]:
+    """Map detected rows to characters in order.
+
+    The count is the only signal available before a model exists: when it
+    matches the full sequence (or exactly the letters-and-digits prefix, for a
+    sheet without special characters) every row is trusted. Otherwise rows are
+    still labelled in order so the review page shows a sensible starting point,
+    but nothing is auto-confirmed: one missed or split row would shift every
+    row after it, and the writer fixes that with a single "row is X, shift the
+    rest" correction.
+    """
+    prefix = len(ALPHABET_LEGACY_SEQUENCE)
+    if row_count == len(expected):
+        confidence, reason = 0.99, "exact"
+    elif row_count == prefix and expected.startswith(ALPHABET_LEGACY_SEQUENCE):
+        confidence, reason = 0.97, "prefix"
+    else:
+        confidence, reason = 0.5, "order"
+    out: list[RowAssignment] = []
+    for index in range(row_count):
+        if index < len(expected):
+            char = expected[index]
+            out.append(RowAssignment(index, char, confidence, reason, char_group(char)))
+        else:
+            out.append(RowAssignment(index, "", 0.0, "extra", "extra"))
+    return out
+
+
+def relabel_rows(
+    row_chars: dict[int, str],
+    row_index: int,
+    char: str,
+    *,
+    shift_following: bool,
+    expected: str = ALPHABET_SEQUENCE,
+) -> dict[int, str]:
+    """New row → char mapping after the writer says ``row_index`` is ``char``.
+
+    With ``shift_following`` every later row continues the sequence from
+    ``char`` (fixing a missed, merged or split row in one step). Rows that run
+    past the end of the sequence become unassigned ("").
+    """
+    updated = dict(row_chars)
+    updated[row_index] = char
+    start = expected.find(char) if char else -1
+    if not shift_following or start < 0:
+        return updated
+    later = sorted(index for index in row_chars if index > row_index)
+    for offset, index in enumerate(later, start=1):
+        position = start + offset
+        updated[index] = expected[position] if position < len(expected) else ""
+    return updated

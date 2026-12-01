@@ -195,6 +195,22 @@ export const api = {
       { method: "DELETE" },
     ),
 
+  updateAlphabetRow: (
+    profileId: string,
+    rowIndex: number,
+    payload: { char?: string; shift_following?: boolean; confirmed?: boolean },
+  ) =>
+    request<AlphabetOverview>(
+      `/api/profiles/${encodeURIComponent(profileId)}/alphabet/rows/${rowIndex}`,
+      { method: "PATCH", body: payload },
+    ),
+
+  deleteAlphabetRow: (profileId: string, rowIndex: number, shiftFollowing: boolean) =>
+    request<AlphabetOverview>(
+      `/api/profiles/${encodeURIComponent(profileId)}/alphabet/rows/${rowIndex}?shift_following=${shiftFollowing ? "true" : "false"}`,
+      { method: "DELETE" },
+    ),
+
   confirmAlphabet: (profileId: string) =>
     request<AlphabetOverview>(
       `/api/profiles/${encodeURIComponent(profileId)}/alphabet/confirm`,

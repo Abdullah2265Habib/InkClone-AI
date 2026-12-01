@@ -20,8 +20,11 @@ Everything runs locally on CPU. Your PDFs and trained models never leave the mac
      when the CTC likelihood supports a dictionary word with a clear margin;
    - words you confirm or correct on the **Model check** page are used as true labels and
      a held-out part of them measures real accuracy;
-   - verified glyphs from an **Alphabet sheet** (below) are used as high-weight letter
-     labels, so characters the model would otherwise guess are learned directly.
+   - when an **Alphabet sheet** (below) is uploaded, the model learns your letters
+     *first*: every verified sample on its own, plus thousands of practice words composed
+     from your samples at their true size and height on the line
+     (`backend/app/ml/compose.py`). Only then does it pre-train on fonts and read your
+     pages, so words are recognized from letters it already knows.
 4. **Letters for generation** – letters are cut from confidently read words at the
    model's CTC alignment boundaries. Letters never found in your pages are drawn from
    Palace Script adjusted to your slant and pen width (counted as fallbacks).
@@ -33,22 +36,37 @@ deleted.
 
 ## Alphabet sheet
 
-`/profiles/<id>/alphabet` is the most reliable way to teach every character. Write the
-62 characters `a–z A–Z 0–9` in that exact order, **one character per separate word**
-(three rows — lowercase, uppercase, digits — is the most robust layout), and upload one
-PDF. Glyphs are found with the normal page pipeline, matched to the sequence
-line-by-line, and shown for review.
+`/profiles/<id>/alphabet` is the most reliable way to teach every character. Write
+**one row per character**, about **10 samples per row**, in this order (87 rows, usually
+5–7 pages, uploaded as one PDF):
 
-- A row whose glyph count matches its expected group is labelled automatically.
-  Anything ambiguous is marked **Check** and is not used until you verify it.
-- You can retype a character, verify/unverify a glyph, delete a stray detection, or
-  confirm all labelled glyphs.
-- Confirmed glyphs become high-weight recognizer labels and verified glyphs for
-  handwriting generation; training is allowed even with no ordinary PDFs.
+```
+a–z, A–Z, 0–9, then  . , ; : ! ? ' " - ( ) & / @ + % = * < > [ ] # $ _
+```
 
-The alphabet sheet is optional but strongly recommended: without it, rare letters,
-capitals and digits are learned only from words the model could already read or that
-you checked.
+```
+a a a a a a a a a a
+b b b b b b b b b b
+...
+```
+
+Leave a blank line between rows and a letter-sized space between samples. You may stop
+after the digits (62 rows); special characters are then learned from fonts only.
+
+- Rows are found with a dedicated detector (`backend/app/pdf_processing/glyph_rows.py`)
+  that keeps rows of tiny marks such as `.` or `-` instead of merging them into a
+  neighbouring row.
+- When the number of rows matches (87, or 62 without special characters) every sample is
+  labelled and confirmed automatically. Otherwise every row is labelled in order and
+  marked **Check**: find the first row whose pictures show a different character and use
+  **This row is…** with *shift the rows below* (or delete a stray row). One fix realigns
+  the rest.
+- You can also relabel or delete a single sample, verify a whole row, or confirm all.
+- Confirmed samples train the recognizer (letters first, as lone glyphs and composed
+  words) and become verified glyphs for handwriting generation; training is allowed even
+  with no ordinary PDFs.
+
+The earlier one-sample sheet (`a–z A–Z 0–9` once, as separate words) is still recognised.
 
 ## Model check page
 
@@ -103,10 +121,10 @@ files are git-ignored. Nothing is uploaded anywhere.
 - The recognizer is trained without hand-made labels at first, so readings of rare
   words, symbols and equations are less reliable; checking ~50–100 words on the Model
   check page and retraining improves it noticeably.
-- An alphabet sheet only helps when characters are separated and written in the
-  required order. If a character is joined to its neighbour, missed, or replaced by a
-  decoration, the affected glyphs are flagged on the review page instead of being
-  silently mislabelled; correct or delete them before retraining.
+- An alphabet sheet only helps when samples are separated and rows are written in the
+  required order. Joined samples are flagged as odd shapes, and a missed or split row
+  stops automatic confirmation instead of silently mislabelling every row after it;
+  fix it with one "This row is…" correction before retraining.
 - Generation composes your real letters; it does not synthesize new stroke shapes with a
   neural generator.
 - The optional TrOCR teacher (`INKCLONE_OCR_ENGINE=trocr`) is ~4 s per line on CPU.

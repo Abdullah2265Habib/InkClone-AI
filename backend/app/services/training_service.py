@@ -406,6 +406,7 @@ def _metrics_summary(metrics: dict[str, Any]) -> dict[str, Any]:
         "pseudo_labels_per_round",
         "alphabet_letters",
         "alphabet_characters",
+        "composed_words",
     ]
     return {key: metrics.get(key) for key in keys}
 

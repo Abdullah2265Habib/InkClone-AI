@@ -15,6 +15,7 @@ from app.core.security import safe_download_name
 from app.pdf_processing.ocr import get_ocr_engine
 from app.rendering.svg import render_sample_svg
 from app.schemas.api import (
+    AlphabetRowUpdate,
     AlphabetSampleUpdate,
     DocumentCreate,
     DocumentOut,
@@ -210,7 +211,7 @@ def build_profile(profile_id: str, ctx: AppContext = Depends(_ctx)):
 
 
 # ---------------------------------------------------------------------------
-# Alphabet sheet: one verified glyph per letter and digit
+# Alphabet sheet: verified samples of every character, one row per character
 # ---------------------------------------------------------------------------
 @router.get("/profiles/{profile_id}/alphabet")
 def get_alphabet(profile_id: str, ctx: AppContext = Depends(_ctx)):
@@ -247,6 +248,35 @@ def delete_alphabet_sample(
     profile_id: str, sample_id: str, ctx: AppContext = Depends(_ctx)
 ):
     return alphabet_service.delete_sample(ctx, profile_id, sample_id)
+
+
+@router.patch("/profiles/{profile_id}/alphabet/rows/{row_index}")
+def update_alphabet_row(
+    profile_id: str,
+    row_index: int,
+    payload: AlphabetRowUpdate,
+    ctx: AppContext = Depends(_ctx),
+):
+    return alphabet_service.update_row(
+        ctx,
+        profile_id,
+        row_index,
+        char=payload.char,
+        shift_following=payload.shift_following,
+        confirmed=payload.confirmed,
+    )
+
+
+@router.delete("/profiles/{profile_id}/alphabet/rows/{row_index}")
+def delete_alphabet_row(
+    profile_id: str,
+    row_index: int,
+    shift_following: bool = False,
+    ctx: AppContext = Depends(_ctx),
+):
+    return alphabet_service.delete_row(
+        ctx, profile_id, row_index, shift_following=shift_following
+    )
 
 
 @router.get("/profiles/{profile_id}/alphabet/samples/{sample_id}/image")

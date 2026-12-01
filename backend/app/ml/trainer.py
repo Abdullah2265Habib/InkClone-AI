@@ -3,16 +3,21 @@
 Pipeline
 --------
 1. **Collect** every detected word image from the profile's included pages.
-2. **Synthetic pre-training** on Palace-Script-like renders (de-slanted,
-   ballpoint-inked) plus any words the user has verified.
-3. **Self-training rounds** – the model reads the user's real words; a
+2. **Letters first** – when the writer uploaded an alphabet sheet, the model
+   first learns their own glyphs: lone letters plus thousands of words
+   composed from those glyphs at their true size and baseline position
+   (:mod:`app.ml.compose`).
+3. **Synthetic pre-training** on Palace-Script-like renders (de-slanted,
+   ballpoint-inked) plus any words the user has verified and the composed
+   words.
+4. **Self-training rounds** – the model reads the user's real words; a
    reading becomes a pseudo-label only when the exact CTC likelihood supports
    a dictionary word with a clear margin (or the model is very confident on a
    non-dictionary token like ``23F-3061``). The model is then fine-tuned on
    pseudo-labels + verified words + a slice of synthetic data.
-4. **Evaluate** on held-out verified words (true accuracy) and report how many
+5. **Evaluate** on held-out verified words (true accuracy) and report how many
    real words the model can read confidently.
-5. **Publish** – the new version is written next to the old one, and the old
+6. **Publish** – the new version is written next to the old one, and the old
    version is deleted only after the new one is saved.
 
 Everything runs on CPU. Presets trade time for accuracy.
@@ -36,6 +41,7 @@ import torch
 from app.core.logging import get_logger
 from app.ml.alphabet import RealLetter
 from app.ml.charset import CASE_AMBIGUOUS, CHARS, NUM_CLASSES
+from app.ml.compose import GlyphComposer
 from app.ml.ctc import char_boundaries, edit_distance, forced_align, greedy_decode
 from app.ml.dataset import RealWord
 from app.ml.device import select_device
@@ -56,9 +62,30 @@ logger = get_logger(__name__)
 MODEL_FORMAT = 1
 
 PRESETS: dict[str, dict[str, Any]] = {
-    "fast": {"synthetic": 12000, "synth_epochs": 3.0, "rounds": 1, "real_epochs": 2.0},
-    "balanced": {"synthetic": 30000, "synth_epochs": 3.0, "rounds": 2, "real_epochs": 3.0},
-    "best": {"synthetic": 50000, "synth_epochs": 4.0, "rounds": 3, "real_epochs": 4.0},
+    "fast": {
+        "synthetic": 12000,
+        "synth_epochs": 3.0,
+        "rounds": 1,
+        "real_epochs": 2.0,
+        "composed": 4000,
+        "letter_epochs": 1.0,
+    },
+    "balanced": {
+        "synthetic": 30000,
+        "synth_epochs": 3.0,
+        "rounds": 2,
+        "real_epochs": 3.0,
+        "composed": 8000,
+        "letter_epochs": 1.5,
+    },
+    "best": {
+        "synthetic": 50000,
+        "synth_epochs": 4.0,
+        "rounds": 3,
+        "real_epochs": 4.0,
+        "composed": 14000,
+        "letter_epochs": 2.0,
+    },
 }
 
 Progress = Callable[[float, str], None]
@@ -326,6 +353,17 @@ def train_personal_model(
         for item in (letters or [])
         if item.char and item.image is not None
     ]
+    # Words built from the writer's own glyphs (exact labels, true letter
+    # sizes). This is what lets letter knowledge carry over to whole words.
+    composed: list[Sample] = []
+    letter_inks = [(item.char, item.ink) for item in (letters or []) if item.ink is not None]
+    if letter_inks:
+        report(0.01, "Composing practice words from your letters")
+        composer = GlyphComposer(letter_inks, seed=seed + 5)
+        composed = [
+            Sample(image, label, weight=1.5, source="composed")
+            for image, label in composer.generate(int(cfg["composed"]))
+        ]
 
     # --- labels -----------------------------------------------------------
     verified = [w for w in words if w.label_source == "manual" and w.label]
@@ -353,24 +391,47 @@ def train_personal_model(
         Sample(w.image, w.label, weight=3.0, source="verified") for w in train_verified
     ]
     # Keep the writer's alphabet glyphs a stable share of each epoch instead of
-    # letting tens of thousands of synthetic words drown 62 real letters.
+    # letting tens of thousands of synthetic words drown the real letters.
     letter_repeats = (
         max(3, min(24, len(synthetic) // (12 * len(letter_samples))))
         if letter_samples
         else 0
     )
-    stage_span = 0.40
+    stage_start = 0.10
+    if letter_samples or composed:
+        # Letters first: the writer's own characters, alone and composed into
+        # words, before the model sees any font or any of their pages.
+        letter_span = 0.08
+        report(
+            stage_start,
+            f"Learning your {len(letter_samples)} letters and symbols "
+            f"({len(composed)} practice words)",
+        )
+        train_epochs(
+            model,
+            composed + letter_samples * 2,
+            epochs=float(cfg["letter_epochs"]),
+            lr=2e-3,
+            seed=seed + 11,
+            progress=lambda f, s: report(
+                stage_start + letter_span * f, f"Learning your letters: {s}"
+            ),
+            should_stop=should_stop,
+        )
+        check_stop()
+        stage_start += letter_span
+    stage_span = 0.50 - stage_start
     if letter_samples:
-        report(0.10, f"Learning your {len(letter_samples)} verified letters and digits")
+        report(stage_start, "Learning letter shapes (your letters + synthetic words)")
     else:
-        report(0.10, "Learning letter shapes (synthetic pre-training)")
+        report(stage_start, "Learning letter shapes (synthetic pre-training)")
     train_epochs(
         model,
-        synthetic + verified_samples * 3 + letter_samples * letter_repeats,
+        synthetic + composed + verified_samples * 3 + letter_samples * letter_repeats,
         epochs=float(cfg["synth_epochs"]),
         lr=2e-3,
         seed=seed,
-        progress=lambda f, s: report(0.10 + stage_span * f, f"Pre-training: {s}"),
+        progress=lambda f, s: report(stage_start + stage_span * f, f"Pre-training: {s}"),
         should_stop=should_stop,
     )
     check_stop()
@@ -414,7 +475,10 @@ def train_personal_model(
             teacher_counts.append(teacher_used)
             check_stop()
             synth_slice = rng.sample(synthetic, min(len(synthetic), max(4000, len(pseudo))))
-            mix = pseudo + verified_samples * 3 + letter_samples * 3 + synth_slice
+            composed_slice = rng.sample(
+                composed, min(len(composed), max(2000, len(pseudo) // 2))
+            )
+            mix = pseudo + verified_samples * 3 + letter_samples * 3 + synth_slice + composed_slice
             train_epochs(
                 model,
                 mix,
@@ -517,6 +581,7 @@ def train_personal_model(
         "letters_seen": dict(sorted(char_hist.items())),
         "alphabet_letters": len(letter_samples),
         "alphabet_characters": len({s.label for s in letter_samples}),
+        "composed_words": len(composed),
         "fonts_used": [Path(f.path).name for f in fonts],
         "palace_script": has_palace_script(),
         "device": compute.describe(),

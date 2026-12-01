@@ -177,3 +177,208 @@ def test_training_requires_pdf_or_confirmed_alphabet(client: TestClient) -> None
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
     client.delete(f"/api/profiles/{created['id']}")
+
+
+# ---------------------------------------------------------------------------
+# Row layout: one row per character, ten samples each
+# ---------------------------------------------------------------------------
+def test_assign_rows_trusts_only_a_matching_count() -> None:
+    from app.core.constants import ALPHABET_SEQUENCE
+    from app.ml.alphabet import assign_rows
+
+    full = assign_rows(len(ALPHABET_SEQUENCE))
+    assert [a.char for a in full] == list(ALPHABET_SEQUENCE)
+    assert {a.reason for a in full} == {"exact"}
+
+    letters_and_digits = assign_rows(len(EXPECTED))
+    assert {a.reason for a in letters_and_digits} == {"prefix"}
+
+    off_by_one = assign_rows(len(ALPHABET_SEQUENCE) - 1)
+    assert {a.reason for a in off_by_one} == {"order"}
+    assert all(a.confidence < 0.9 for a in off_by_one)
+
+    too_many = assign_rows(len(ALPHABET_SEQUENCE) + 2)
+    assert [a.reason for a in too_many[-2:]] == ["extra", "extra"]
+    assert too_many[-1].char == ""
+
+
+def test_relabel_rows_shifts_the_rest_of_the_sequence() -> None:
+    from app.ml.alphabet import relabel_rows
+
+    # The writer skipped "c": row 2 holds "d", row 3 holds "e", ...
+    rows = {0: "a", 1: "b", 2: "c", 3: "d", 4: "e"}
+    shifted = relabel_rows(rows, 2, "d", shift_following=True, expected="abcdef")
+    assert shifted == {0: "a", 1: "b", 2: "d", 3: "e", 4: "f"}
+    single = relabel_rows(rows, 2, "d", shift_following=False, expected="abcdef")
+    assert single == {0: "a", 1: "b", 2: "d", 3: "d", 4: "e"}
+    past_end = relabel_rows(rows, 3, "f", shift_following=True, expected="abcdef")
+    assert past_end[4] == ""
+
+
+def build_row_sheet_pdf(
+    path: Path,
+    chars: str,
+    *,
+    per_row: int = 10,
+    skip: str | None = None,
+) -> Path:
+    """One row per character, ``per_row`` samples each, over several pages."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _width, page_height = A4
+    pdf = canvas.Canvas(str(path), pagesize=A4)
+    font_size = 18.0
+    pdf.setFont("Helvetica", font_size)
+    y = page_height - 70
+    for char in chars:
+        if char == skip:
+            continue
+        if y < 60:
+            pdf.showPage()
+            pdf.setFont("Helvetica", font_size)
+            y = page_height - 70
+        x = 50.0
+        for _ in range(per_row):
+            pdf.drawString(x, y, char)
+            x += pdf.stringWidth(char, "Helvetica", font_size) + 22
+        y -= 46
+    pdf.showPage()
+    pdf.save()
+    return path
+
+
+def _upload(client: TestClient, profile_id: str, sheet: Path) -> dict:
+    with sheet.open("rb") as handle:
+        uploaded = client.post(
+            f"/api/profiles/{profile_id}/alphabet",
+            files={"file": (sheet.name, handle, "application/pdf")},
+        )
+    assert uploaded.status_code == 201, uploaded.text
+    return uploaded.json()
+
+
+def _row_chars(data: dict) -> dict[int, str]:
+    rows: dict[int, str] = {}
+    for group in data["groups"]:
+        for letter in group["letters"]:
+            for sample in letter["samples"]:
+                rows[sample["row_index"]] = sample["char"]
+    for sample in data["extras"]:
+        rows[sample["row_index"]] = ""
+    return rows
+
+
+def test_row_sheet_labels_every_character_with_ten_samples(
+    client: TestClient, tmp_path: Path
+) -> None:
+    from app.context import get_context
+    from app.core.constants import ALPHABET_SEQUENCE
+    from app.services import alphabet_service
+
+    profile_id = client.post("/api/profiles", json={"name": "Rows"}).json()["id"]
+    sheet = build_row_sheet_pdf(tmp_path / "rows.pdf", ALPHABET_SEQUENCE)
+    data = _upload(client, profile_id, sheet)
+
+    assert data["layout"] == "rows"
+    assert data["counts"]["rows"] == len(ALPHABET_SEQUENCE)
+    assert data["counts"]["confirmed_chars"] == len(ALPHABET_SEQUENCE), data["missing"]
+    assert data["status"] == "ready"
+    letters = {letter["char"]: letter for g in data["groups"] for letter in g["letters"]}
+    # Tiny marks keep their own row instead of joining a neighbouring one.
+    for char in ".,'-_:;\"":
+        assert letters[char]["count"] == 10, (char, letters[char]["count"])
+    assert all(letter["count"] == 10 for letter in letters.values())
+
+    learned = alphabet_service.letter_samples(get_context(), profile_id)
+    assert len(learned) == 10 * len(ALPHABET_SEQUENCE)
+    assert all(item.ink is not None and item.ink.any() for item in learned)
+    assert {round(item.weight, 2) for item in learned} == {2.0}
+
+    bank, style = alphabet_service.letter_bank(get_context(), profile_id)
+    assert "o" in bank and "." in bank and style is not None
+    # Position on the line comes from the character class: a period sits on
+    # the baseline, an apostrophe high above it.
+    period = bank["."][0]["vector"]
+    apostrophe = bank["'"][0]["vector"]
+    lowest = max(point[1] for path in period["subpaths"] for point in path)
+    highest = max(point[1] for path in apostrophe["subpaths"] for point in path)
+    assert lowest > highest
+
+    client.delete(f"/api/profiles/{profile_id}")
+
+
+def test_a_missed_row_is_fixed_with_one_shift(client: TestClient, tmp_path: Path) -> None:
+    from app.core.constants import ALPHABET_SEQUENCE
+
+    profile_id = client.post("/api/profiles", json={"name": "Missed row"}).json()["id"]
+    # The writer forgot the "c" row: every later row is one character off.
+    sheet = build_row_sheet_pdf(tmp_path / "missed.pdf", ALPHABET_SEQUENCE, skip="c")
+    data = _upload(client, profile_id, sheet)
+    assert data["counts"]["rows"] == len(ALPHABET_SEQUENCE) - 1
+    assert data["status"] == "review"
+    assert data["counts"]["confirmed"] == 0  # nothing is trusted on a mismatch
+
+    fixed = client.patch(
+        f"/api/profiles/{profile_id}/alphabet/rows/2",
+        json={"char": "d", "shift_following": True},
+    )
+    assert fixed.status_code == 200, fixed.text
+    rows = _row_chars(fixed.json())
+    expected = ALPHABET_SEQUENCE.replace("c", "")
+    assert [rows[i] for i in range(len(expected))] == list(expected)
+    assert fixed.json()["missing"] == ["c"]
+
+    confirmed = client.post(f"/api/profiles/{profile_id}/alphabet/confirm").json()
+    assert confirmed["counts"]["confirmed_chars"] == len(ALPHABET_SEQUENCE) - 1
+
+    # A stray row (here: "a") deleted with a shift moves every row up one.
+    shifted = client.delete(
+        f"/api/profiles/{profile_id}/alphabet/rows/0", params={"shift_following": True}
+    )
+    assert shifted.status_code == 200, shifted.text
+    rows = _row_chars(shifted.json())
+    assert rows[1] == "a" and rows[2] == "b" and rows[3] == "d"
+
+    missing_row = client.patch(
+        f"/api/profiles/{profile_id}/alphabet/rows/999", json={"confirmed": True}
+    )
+    assert missing_row.status_code == 404
+    client.delete(f"/api/profiles/{profile_id}")
+
+
+def test_composer_places_glyphs_by_character_class() -> None:
+    import numpy as np
+
+    from app.ml.compose import GlyphComposer, WriterMetrics, glyph_top
+    from app.ml.images import INPUT_HEIGHT
+
+    def block(h: int, w: int) -> np.ndarray:
+        ink = np.zeros((h, w), np.uint8)
+        ink[:, :] = 255
+        ink[2:-2, 2:-2] = 0
+        return ink
+
+    glyphs = [(c, block(20, 14)) for c in "acemnorsuvwxz"]
+    glyphs += [(c, block(32, 14)) for c in "bdhklt" + "ABCDEFGHIKLMNOPRSTUVWXYZ"]
+    glyphs += [(c, block(30, 14)) for c in "gpqy"]
+    glyphs += [(".", block(5, 5)), (",", block(9, 5)), ("'", block(9, 4))]
+    metrics = WriterMetrics.from_glyphs(glyphs)
+    assert metrics.x_height == 20 and metrics.cap_height == 32
+    assert glyph_top("a", 20, metrics) == -20  # on the baseline
+    assert glyph_top("g", 30, metrics) == -20  # hangs below it
+    assert glyph_top("'", 9, metrics) == -32  # at cap height
+    # A comma reaches below the baseline; a period does not.
+    assert glyph_top(",", 9, metrics) + 9 > 0
+    assert glyph_top(".", 5, metrics) + 5 == 0
+
+    composer = GlyphComposer(glyphs, seed=1)
+    samples = composer.generate(40)
+    assert len(samples) == 40
+    for image, label in samples:
+        assert image.shape[0] == INPUT_HEIGHT and image.dtype == np.uint8
+        assert label and all(ch == " " or ch in composer.by_char for ch in label)
+
+    # Too few letters to build words: nothing is generated.
+    assert GlyphComposer([("a", block(20, 14))]).generate(5) == []

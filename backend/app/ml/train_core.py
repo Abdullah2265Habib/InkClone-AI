@@ -28,7 +28,7 @@ class Sample:
     image: np.ndarray  # uint8 [40, W], ink bright
     label: str
     weight: float = 1.0
-    source: str = "synthetic"  # synthetic | pseudo | verified
+    source: str = "synthetic"  # synthetic | composed | pseudo | verified
 
 
 # ---------------------------------------------------------------------------

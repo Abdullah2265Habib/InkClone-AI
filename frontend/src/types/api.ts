@@ -141,6 +141,7 @@ export interface ModelMetrics {
   pseudo_labels_per_round?: number[];
   alphabet_letters?: number;
   alphabet_characters?: number;
+  composed_words?: number;
   letters_seen?: Record<string, number>;
   fonts_used?: string[];
 }
@@ -316,6 +317,7 @@ export interface AlphabetSample {
   suspicious: boolean;
   page_index: number;
   line_index: number;
+  row_index: number | null;
   bbox: number[];
   image_url: string;
 }
@@ -323,6 +325,10 @@ export interface AlphabetSample {
 export interface AlphabetLetter {
   char: string;
   sample: AlphabetSample | null;
+  samples: AlphabetSample[];
+  count: number;
+  confirmed: number;
+  rows: number[];
   duplicates: number;
 }
 
@@ -341,9 +347,13 @@ export interface AlphabetSource {
   uploaded_at: string;
 }
 
+export type AlphabetLayout = "rows" | "legacy";
+
 export interface AlphabetOverview {
   status: AlphabetStatus;
+  layout: AlphabetLayout;
   expected: string;
+  samples_per_char: number;
   source: AlphabetSource | null;
   groups: AlphabetGroup[];
   extras: AlphabetSample[];
@@ -355,6 +365,9 @@ export interface AlphabetOverview {
     missing: number;
     extras: number;
     total: number;
+    samples: number;
+    rows: number;
+    expected_rows: number;
   };
   used_line_groups: boolean;
   updated_at: string | null;
@@ -366,6 +379,7 @@ export interface AlphabetSummary {
   confirmed: number;
   missing: number;
   total: number;
+  samples?: number;
   has_source: boolean;
 }
 

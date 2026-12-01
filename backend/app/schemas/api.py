@@ -36,6 +36,18 @@ class AlphabetSampleUpdate(BaseModel):
     confirmed: bool | None = None
 
 
+class AlphabetRowUpdate(BaseModel):
+    """Relabel and/or confirm every glyph of one alphabet-sheet row.
+
+    ``char`` may be an empty string to unassign the row. ``shift_following``
+    continues the character sequence from this row on.
+    """
+
+    char: str | None = Field(default=None, max_length=8)
+    shift_following: bool = False
+    confirmed: bool | None = None
+
+
 class DocumentSettings(BaseModel):
     page_size: str | None = Field(default=None, max_length=12)
     margin_mm: float | None = Field(default=None, ge=5, le=60)

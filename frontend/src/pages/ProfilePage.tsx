@@ -346,9 +346,10 @@ export function ProfilePage() {
               <div>
                 <h2 id="alphabet-heading">Alphabet sheet</h2>
                 <p className="muted">
-                  Optional but the most reliable way to teach every letter and digit. Upload one
-                  PDF with each character written as a separate word, in a–z, A–Z, 0–9 order.
-                  Verified glyphs train the recognizer and are reused when drawing new text.
+                  The most reliable way to teach every character. Write one row per character
+                  (a–z, A–Z, 0–9, then special characters) with about 10 samples each, and
+                  upload it as one PDF. The model learns these letters first, then reads your
+                  words with them; verified glyphs are also reused when drawing new text.
                 </p>
               </div>
               <div className="toolbar">
@@ -442,6 +443,9 @@ export function ProfilePage() {
                         {modelMetrics.alphabet_letters === 1 ? "" : "s"}
                         {modelMetrics.alphabet_characters
                           ? ` · ${modelMetrics.alphabet_characters} distinct characters`
+                          : ""}
+                        {modelMetrics.composed_words
+                          ? ` · ${modelMetrics.composed_words} practice words built from them`
                           : ""}
                       </dd>
                     </div>
