@@ -739,10 +739,11 @@ def update_row(
 def delete_row(
     ctx: AppContext, profile_id: str, row_index: int, *, shift_following: bool = False
 ) -> dict[str, Any]:
-    """Drop one detected row (a stray mark or a split row).
+    """Drop one detected row (a stray mark or half of a split row).
 
-    With ``shift_following`` every later row moves one character back in the
-    sequence, i.e. the next row takes the deleted row's character.
+    With ``shift_following`` every later row takes the label of the row above
+    it, i.e. the labels move up one row and the deleted row's character goes
+    to the next row. Earlier corrections further down are kept.
     """
     record = _record(ctx, profile_id)
     if not record:
@@ -752,16 +753,29 @@ def delete_row(
     if row_index not in row_chars:
         raise NotFoundError("This row is not on the alphabet sheet.")
     removed = [s for s in samples if s.get("row_index") == row_index]
-    record["samples"] = [s for s in samples if s.get("row_index") != row_index]
+    samples = [s for s in samples if s.get("row_index") != row_index]
+    record["samples"] = samples
     for sample in removed:
         _delete_crop(ctx, profile_id, sample)
+
+    if shift_following:
+        ordered = sorted(row_chars)
+        later = [row for row in ordered if row > row_index]
+        previous = [row_index, *later[:-1]]
+        new_chars = {row: row_chars[prev] for row, prev in zip(later, previous, strict=True)}
+        for sample in samples:
+            row = sample.get("row_index")
+            if row is None or int(row) not in new_chars:
+                continue
+            new_char = new_chars[int(row)]
+            if new_char == sample.get("char"):
+                continue
+            sample["char"] = new_char
+            sample["group"] = char_group(new_char) if new_char else "extra"
+            sample["reason"] = "shifted"
+            sample["confidence"] = 0.7
+            sample["confirmed"] = False
     ctx.store.write_alphabet(profile_id, record)
-    deleted_char = row_chars[row_index]
-    later = sorted(row for row in row_chars if row > row_index)
-    if shift_following and later and deleted_char:
-        return update_row(
-            ctx, profile_id, later[0], char=deleted_char, shift_following=True, confirmed=False
-        )
     _mark_needs_retrain(ctx, profile_id)
     return overview(ctx, profile_id)
 
