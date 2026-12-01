@@ -342,6 +342,7 @@ export type AlphabetStatus = "empty" | "review" | "ready";
 
 export interface AlphabetSource {
   filename: string;
+  dataset_relpath?: string;
   page_count: number;
   size_bytes: number;
   uploaded_at: string;

@@ -309,7 +309,9 @@ export function AlphabetPage() {
               {data.source ? "Replace the sheet" : "Upload the completed sheet"}
             </h2>
             <p className="muted">
-              One PDF (all pages). Uploading replaces the previous alphabet sheet and its glyphs.
+              One PDF (all pages). It is saved in your profile's dataset folder under{" "}
+            <code>alphabet/</code>, apart from your writing PDFs. Uploading replaces the previous
+            alphabet sheet and its glyphs.
             </p>
           </div>
           {data.source && (
@@ -335,6 +337,7 @@ export function AlphabetPage() {
           <p className="muted alphabet-source">
             {data.source.page_count} page{data.source.page_count === 1 ? "" : "s"} · uploaded{" "}
             {formatDate(data.source.uploaded_at)}
+            {data.source.dataset_relpath ? ` · dataset/${data.source.dataset_relpath}` : ""}
             {rowsLayout ? ` · ${data.counts.rows} rows` : " · one-sample sheet"} ·{" "}
             {data.counts.extras} unassigned glyph{data.counts.extras === 1 ? "" : "s"}
           </p>

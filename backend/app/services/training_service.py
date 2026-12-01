@@ -76,9 +76,12 @@ def migrate_legacy_documents(ctx: AppContext, profile_id: str) -> int:
 
 
 def migrate_all_profiles(ctx: AppContext) -> None:
+    from app.services.alphabet_service import migrate_alphabet_source
+
     for profile in ctx.store.list_profiles():
         try:
             migrate_legacy_documents(ctx, profile["id"])
+            migrate_alphabet_source(ctx, profile["id"])
         except Exception:  # noqa: BLE001 - never block startup
             logger.exception("dataset migration failed for %s", profile.get("id"))
 

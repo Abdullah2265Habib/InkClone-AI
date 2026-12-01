@@ -50,6 +50,10 @@ b b b b b b b b b b
 ...
 ```
 
+The uploaded PDF is saved in `dataset/<profile-folder>/alphabet/`, separate from your
+writing PDFs (**Sync folder** ignores it). Sheets uploaded by older versions are moved
+there on startup.
+
 Leave a blank line between rows and a letter-sized space between samples. You may stop
 after the digits (62 rows); special characters are then learned from fonts only.
 

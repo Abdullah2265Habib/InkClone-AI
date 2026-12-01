@@ -54,6 +54,7 @@ from app.pdf_processing.glyph_rows import GlyphRow, segment_glyph_rows
 from app.pdf_processing.preprocess import preprocess_page
 from app.pdf_processing.render import render_page, validate_pdf_bytes
 from app.pdf_processing.vectorize import mask_to_shape
+from app.services.storage import safe_pdf_name
 from app.store.local_store import utcnow_iso
 
 logger = get_logger(__name__)
@@ -391,8 +392,11 @@ async def upload_alphabet(ctx: AppContext, profile_id: str, upload: UploadFile) 
         if final_crops.exists():
             shutil.rmtree(final_crops, ignore_errors=True)
         tmp_crops.replace(final_crops)
-        ctx.storage.alphabet_source_path(profile_id).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(tmp_pdf), str(ctx.storage.alphabet_source_path(profile_id)))
+        # The PDF itself lives with the profile's other PDFs, in its own
+        # dataset/<folder>/alphabet/ subfolder; it replaces the previous sheet.
+        _delete_source_pdf(ctx, profile_id, ctx.store.read_alphabet(profile_id))
+        source_path = _alphabet_pdf_target(ctx, profile_id, original)
+        shutil.move(str(tmp_pdf), str(source_path))
 
         record = {
             "schema_version": ALPHABET_SCHEMA_VERSION,
@@ -402,6 +406,7 @@ async def upload_alphabet(ctx: AppContext, profile_id: str, upload: UploadFile) 
             "row_count": len(rows),
             "source": {
                 "filename": original,
+                "dataset_relpath": ctx.storage.dataset_relative(source_path),
                 "page_count": page_count,
                 "size_bytes": len(data),
                 "uploaded_at": utcnow_iso(),
@@ -426,6 +431,66 @@ async def upload_alphabet(ctx: AppContext, profile_id: str, upload: UploadFile) 
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
     return overview(ctx, profile_id)
+
+
+def _alphabet_folder(ctx: AppContext, profile_id: str) -> Path:
+    from app.services.training_service import ensure_dataset_folder
+
+    folder = ensure_dataset_folder(ctx, ctx.store.get_profile(profile_id))
+    return ctx.storage.alphabet_dataset_folder(folder)
+
+
+def _alphabet_pdf_target(ctx: AppContext, profile_id: str, original: str) -> Path:
+    folder = _alphabet_folder(ctx, profile_id)
+    name = safe_pdf_name(original)
+    candidate = folder / name
+    counter = 2
+    while candidate.exists():
+        candidate = folder / f"{Path(name).stem} ({counter}).pdf"
+        counter += 1
+    return candidate
+
+
+def source_pdf_path(
+    ctx: AppContext, profile_id: str, record: dict[str, Any] | None
+) -> Path | None:
+    """Where the sheet's PDF is: the dataset folder, or older app storage."""
+    relpath = ((record or {}).get("source") or {}).get("dataset_relpath")
+    if relpath:
+        try:
+            return ctx.storage.dataset_absolute(relpath)
+        except Exception:  # noqa: BLE001 - malformed path in an old record
+            return None
+    legacy = ctx.storage.alphabet_source_path(profile_id)
+    return legacy if legacy.exists() else None
+
+
+def _delete_source_pdf(ctx: AppContext, profile_id: str, record: dict[str, Any] | None) -> None:
+    path = source_pdf_path(ctx, profile_id, record)
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("could not delete the previous alphabet PDF %s", path)
+
+
+def migrate_alphabet_source(ctx: AppContext, profile_id: str) -> bool:
+    """Move a sheet PDF kept in app storage by older versions into
+    ``dataset/<folder>/alphabet/``. Returns True when a file was moved."""
+    record = ctx.store.read_alphabet(profile_id)
+    legacy = ctx.storage.alphabet_source_path(profile_id)
+    if not record or not legacy.exists():
+        return False
+    source = record.setdefault("source", {})
+    if source.get("dataset_relpath"):
+        return False
+    target = _alphabet_pdf_target(ctx, profile_id, source.get("filename") or "alphabet.pdf")
+    shutil.move(str(legacy), str(target))
+    source["dataset_relpath"] = ctx.storage.dataset_relative(target)
+    ctx.store.write_alphabet(profile_id, record)
+    logger.info("moved the alphabet PDF of %s into %s", profile_id, target.parent)
+    return True
 
 
 def doc_page_count(path: Path, fallback: int) -> int:
@@ -806,6 +871,7 @@ def confirm_all(ctx: AppContext, profile_id: str) -> dict[str, Any]:
 
 def delete_sheet(ctx: AppContext, profile_id: str) -> dict[str, Any]:
     ctx.store.get_profile(profile_id)
+    _delete_source_pdf(ctx, profile_id, ctx.store.read_alphabet(profile_id))
     ctx.store.delete_alphabet(profile_id)
     shutil.rmtree(ctx.storage.alphabet_dir(profile_id), ignore_errors=True)
     _mark_needs_retrain(ctx, profile_id)

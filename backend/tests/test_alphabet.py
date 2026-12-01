@@ -382,3 +382,47 @@ def test_composer_places_glyphs_by_character_class() -> None:
 
     # Too few letters to build words: nothing is generated.
     assert GlyphComposer([("a", block(20, 14))]).generate(5) == []
+
+
+def test_alphabet_pdf_lives_in_its_own_dataset_subfolder(
+    client: TestClient, tmp_path: Path
+) -> None:
+    import shutil
+
+    from app.context import get_context
+    from app.services import alphabet_service
+
+    ctx = get_context()
+    profile_id = client.post("/api/profiles", json={"name": "Sheet folder"}).json()["id"]
+    sheet = build_alphabet_pdf(tmp_path / "My letters.pdf")
+    data = _upload(client, profile_id, sheet)
+
+    folder = ctx.store.get_profile(profile_id)["dataset_folder"]
+    alphabet_folder = ctx.storage.dataset_root / folder / "alphabet"
+    assert data["source"]["dataset_relpath"] == f"{folder}/alphabet/My letters.pdf"
+    assert (alphabet_folder / "My letters.pdf").exists()
+    assert not ctx.storage.alphabet_source_path(profile_id).exists()
+
+    # "Sync folder" only reads the writing PDFs, never the alphabet sheet.
+    synced = client.post(f"/api/profiles/{profile_id}/dataset/sync")
+    assert synced.status_code == 200, synced.text
+    assert ctx.store.list_reference_documents(profile_id) == []
+
+    # A new upload replaces the previous sheet's PDF.
+    _upload(client, profile_id, build_alphabet_pdf(tmp_path / "second.pdf"))
+    assert sorted(p.name for p in alphabet_folder.iterdir()) == ["second.pdf"]
+
+    # Sheets stored by older versions are moved on startup.
+    record = ctx.store.read_alphabet(profile_id)
+    legacy = ctx.storage.alphabet_source_path(profile_id)
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(alphabet_folder / "second.pdf"), str(legacy))
+    del record["source"]["dataset_relpath"]
+    ctx.store.write_alphabet(profile_id, record)
+    assert alphabet_service.migrate_alphabet_source(ctx, profile_id) is True
+    assert (alphabet_folder / "second.pdf").exists() and not legacy.exists()
+
+    removed = client.delete(f"/api/profiles/{profile_id}/alphabet")
+    assert removed.status_code == 200
+    assert list(alphabet_folder.iterdir()) == []
+    client.delete(f"/api/profiles/{profile_id}")

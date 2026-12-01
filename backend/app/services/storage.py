@@ -53,6 +53,16 @@ class Storage:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
+    def alphabet_dataset_folder(self, folder_name: str) -> Path:
+        """``dataset/<folder>/alphabet`` – the profile's alphabet-sheet PDF.
+
+        Kept apart from the writing PDFs: "Sync folder" only reads PDFs directly
+        inside ``dataset/<folder>``, so the sheet is never mistaken for notes.
+        """
+        path = self.dataset_folder(folder_name) / "alphabet"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
     def unique_dataset_path(self, folder_name: str, original: str) -> Path:
         folder = self.dataset_folder(folder_name)
         name = safe_pdf_name(original)
